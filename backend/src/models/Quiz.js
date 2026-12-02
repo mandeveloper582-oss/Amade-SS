@@ -17,9 +17,9 @@ const questionSchema = new mongoose.Schema(
       default: [],
       validate: {
         validator(value) {
-          return value.length >= 2;
+          return value.length >= 2 && value.length <= 8;
         },
-        message: 'Each quiz question must include at least two answer options.',
+        message: 'Each quiz question must include between two and eight answer options.',
       },
     },
     correctOptionIndex: {
@@ -54,14 +54,20 @@ const quizSchema = new mongoose.Schema(
       min: 0,
       max: 100,
     },
+    maxAttempts: {
+      type: Number,
+      default: 0,
+      min: 0,
+      max: 100,
+    },
     questions: {
       type: [questionSchema],
       default: [],
       validate: {
         validator(value) {
-          return value.length > 0;
+          return value.length >= 1 && value.length <= 50;
         },
-        message: 'A quiz must contain at least one question.',
+        message: 'A quiz must contain between one and fifty questions.',
       },
     },
   },
