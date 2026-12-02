@@ -1,17 +1,23 @@
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ShieldCheck, ShieldX } from "lucide-react";
 import api from "../services/api";
 
 function CertificateVerify() {
   const { certificateNumber } = useParams();
+  const [searchParams] = useSearchParams();
   const [result, setResult] = useState(null);
+  const verificationCode = searchParams.get("code") || "";
 
   useEffect(() => {
     let active = true;
+    setResult(null);
     const timer = window.setTimeout(async () => {
       try {
-        const response = await api.get(`/certificates/verify/${encodeURIComponent(certificateNumber)}`);
+        const response = await api.get(
+          `/certificates/verify/${encodeURIComponent(certificateNumber)}`,
+          verificationCode ? { params: { code: verificationCode } } : undefined,
+        );
         if (active) setResult({ certificate: response.data.data, error: "" });
       } catch (requestError) {
         if (active) {
@@ -27,7 +33,7 @@ function CertificateVerify() {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [certificateNumber]);
+  }, [certificateNumber, verificationCode]);
 
   return (
     <main className="grid min-h-screen place-items-center bg-slate-100 px-4 py-10 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
@@ -41,7 +47,7 @@ function CertificateVerify() {
             <h1 className="mt-2 text-3xl font-black">Certificate is valid</h1>
             <p className="mt-5 text-lg font-bold">{result.certificate.studentName}</p>
             <p className="mt-1 text-slate-600 dark:text-slate-300">{result.certificate.courseTitle}</p>
-            <p className="mt-4 text-sm text-slate-500">Issued {new Date(result.certificate.issuedAt).toLocaleDateString()}</p>
+            <p className="mt-4 text-sm text-slate-500">Completed {new Date(result.certificate.completionDate || result.certificate.issuedAt).toLocaleDateString()}</p>
             <p className="mt-2 break-all text-xs text-slate-500">{result.certificate.certificateNumber}</p>
           </>
         ) : (

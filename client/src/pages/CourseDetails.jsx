@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowLeft, BookOpen, Clock3, Layers3, LockKeyhole, Sparkles } from "lucide-react";
+import {
+  ArrowLeft, BookOpen, Bookmark, CheckCircle2, ChevronLeft, ChevronRight, Clock3, Layers3, LockKeyhole, Search, Sparkles,
+} from "lucide-react";
 import { courses as publicCourses } from "../data/courses";
 import { useStudentAuth } from "../context/studentAuthContextValue";
+import LessonMarkdown, { LessonCodeBlock } from "../components/LessonMarkdown";
 import api, { resolveMediaUrl } from "../services/api";
 
 function CourseDetails() {
@@ -21,6 +24,7 @@ function CourseDetails() {
   const [learningData, setLearningData] = useState(null);
   const [learningRevision, setLearningRevision] = useState(0);
   const [completingLessonId, setCompletingLessonId] = useState(null);
+  const [savingPositionId, setSavingPositionId] = useState(null);
   const [learningActionError, setLearningActionError] = useState("");
   const handledEnrollment = useRef(null);
   const currentLoad = loadedCourse?.id === id ? loadedCourse : null;
@@ -37,6 +41,55 @@ function CourseDetails() {
     ? learningData
     : null;
   const isLearningLoading = Boolean(isDatabaseCourse && user && !currentLearning);
+  const lessons = currentLearning?.lessons || [];
+  const enrollment = currentLearning?.enrollment || null;
+  const completedLessonIds = useMemo(
+    () => new Set((enrollment?.completedLessons || []).map(String)),
+    [enrollment?.completedLessons],
+  );
+  const lessonGroups = useMemo(() => {
+    const groups = new Map();
+    lessons.forEach((lesson) => {
+      const moduleId = lesson.module ? String(lesson.module) : "uncategorized";
+      if (!groups.has(moduleId)) {
+        groups.set(moduleId, {
+          id: moduleId,
+          title: lesson.moduleTitle || "Uncategorized lessons",
+          order: lesson.moduleOrder || Number.MAX_SAFE_INTEGER,
+          lessons: [],
+        });
+      }
+      groups.get(moduleId).lessons.push(lesson);
+    });
+    return [...groups.values()].sort((left, right) => left.order - right.order);
+  }, [lessons]);
+  const requestedLessonId = searchParams.get("lesson");
+  const savedLessonId = String(enrollment?.currentLesson?._id || enrollment?.currentLesson || "");
+  const activeLesson = lessons.find((lesson) => (
+    lesson._id === requestedLessonId && !lesson.isLocked
+  )) || lessons.find((lesson) => (
+    lesson._id === savedLessonId && !lesson.isLocked
+  )) || lessons.find((lesson) => (
+    !lesson.isLocked && !completedLessonIds.has(String(lesson._id))
+  )) || [...lessons].reverse().find((lesson) => !lesson.isLocked) || null;
+  const activeLessonIndex = activeLesson
+    ? lessons.findIndex((lesson) => lesson._id === activeLesson._id)
+    : -1;
+  const previousLesson = activeLessonIndex > 0 ? lessons[activeLessonIndex - 1] : null;
+  const nextLesson = activeLessonIndex >= 0 && activeLessonIndex < lessons.length - 1
+    ? lessons[activeLessonIndex + 1]
+    : null;
+
+  useEffect(() => {
+    if (!requestedLessonId || !activeLesson) return undefined;
+    const timer = window.setTimeout(() => {
+      document.getElementById(`lesson-${activeLesson._id}`)?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [activeLesson?._id, requestedLessonId]);
 
   useEffect(() => {
     let active = true;
@@ -214,6 +267,29 @@ function CourseDetails() {
     }
   };
 
+  const handleSetCurrentLesson = async (lesson) => {
+    if (!enrollment?._id || lesson.isLocked || savingPositionId) return;
+    setLearningActionError("");
+    setSavingPositionId(lesson._id);
+    try {
+      await api.put(
+        `/enrollments/${enrollment._id}/progress`,
+        { currentLesson: lesson._id },
+        { authTokenKey: "amade_student_token" },
+      );
+      setSearchParams((current) => {
+        current.delete("enroll");
+        current.set("lesson", lesson._id);
+        return current;
+      }, { replace: true });
+      setLearningRevision((revision) => revision + 1);
+    } catch (requestError) {
+      setLearningActionError(requestError.response?.data?.message || "Your learning position could not be saved.");
+    } finally {
+      setSavingPositionId(null);
+    }
+  };
+
   if (isLoading) {
     return <section className="mx-auto max-w-4xl px-4 py-24 text-center text-slate-600 dark:text-slate-300">Loading course details...</section>;
   }
@@ -234,7 +310,8 @@ function CourseDetails() {
     );
   }
 
-  const outcomes = course.outcomes || [];
+  const outcomes = course.learningObjectives || course.outcomes || [];
+  const prerequisites = course.prerequisites || [];
   const technologies = course.technologies || [];
   const isPublished = course.status === "published" && course.isPublished !== false;
 
@@ -279,16 +356,49 @@ function CourseDetails() {
               </div>
 
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5 dark:border-slate-800 dark:bg-slate-900/50">
-                <h3 className="text-lg font-black text-slate-950 dark:text-white">What you will learn</h3>
+                <h3 className="text-lg font-black text-slate-950 dark:text-white">Learning objectives</h3>
                 {outcomes.length ? (
                   <ul className="mt-4 space-y-3 text-sm leading-7 text-slate-600 dark:text-slate-400">
                     {outcomes.map((outcome) => <li key={outcome} className="flex gap-2"><span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-green-500" /><span>{outcome}</span></li>)}
                   </ul>
                 ) : (
-                  <p className="mt-4 text-sm text-slate-600 dark:text-slate-400">{technologies.join(", ") || "Course outcomes will be added soon."}</p>
+                  <p className="mt-4 text-sm text-slate-600 dark:text-slate-400">Learning objectives will be added soon.</p>
                 )}
               </div>
             </div>
+
+            {prerequisites.length > 0 && (
+              <section className="mt-8 rounded-2xl border border-slate-200 p-5 dark:border-slate-800">
+                <h2 className="text-lg font-black text-slate-950 dark:text-white">Prerequisites</h2>
+                <ul className="mt-3 grid gap-2 text-sm text-slate-600 dark:text-slate-400 sm:grid-cols-2">
+                  {prerequisites.map((prerequisite) => <li key={prerequisite} className="flex gap-2"><span className="text-green-600">•</span><span>{prerequisite}</span></li>)}
+                </ul>
+              </section>
+            )}
+
+            {course.isCurriculumPublic && course.curriculumPreview?.length > 0 && (
+              <section className="mt-8 rounded-2xl border border-slate-200 p-5 dark:border-slate-800">
+                <h2 className="text-xl font-black text-slate-950 dark:text-white">Course curriculum preview</h2>
+                <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">Preview the published course outline. Lesson materials are available to enrolled students.</p>
+                <div className="mt-5 grid gap-4 md:grid-cols-2">
+                  {course.curriculumPreview.map((module) => (
+                    <article key={module._id || module.title} className="rounded-xl bg-slate-50 p-4 dark:bg-slate-900/70">
+                      <h3 className="font-bold text-slate-950 dark:text-white">{module.title}</h3>
+                      {module.description && <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">{module.description}</p>}
+                      <ul className="mt-3 space-y-2">
+                        {module.lessons.map((lesson) => (
+                          <li key={lesson._id} className="border-t border-slate-200 pt-2 text-sm dark:border-slate-800">
+                            <span className="font-semibold text-slate-800 dark:text-slate-200">{lesson.title}</span>
+                            {lesson.estimatedMinutes && <span className="ml-2 text-xs text-slate-500">{lesson.estimatedMinutes} min</span>}
+                            {lesson.description && <p className="mt-1 text-slate-600 dark:text-slate-400">{lesson.description}</p>}
+                          </li>
+                        ))}
+                      </ul>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {currentEnrollmentResult.error && <p role="alert" className="mt-6 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-200">{currentEnrollmentResult.error}</p>}
             {currentEnrollmentResult.message && (
@@ -317,94 +427,38 @@ function CourseDetails() {
                   <p className="mt-4 text-sm text-slate-600 dark:text-slate-300">Enroll in this course to access lessons and track your learning progress.</p>
                 ) : (
                   <>
-                    <div className="mt-4 flex items-center justify-between text-sm text-slate-600 dark:text-slate-300">
-                      <span>{currentLearning.enrollment.status === "completed" ? "Course completed" : "Course progress"}</span>
-                      <span className="font-bold tabular-nums">{currentLearning.enrollment.progress ?? 0}%</span>
-                    </div>
-                    <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
-                      <div className="h-full rounded-full bg-green-500" style={{ width: `${Math.min(100, Math.max(0, currentLearning.enrollment.progress || 0))}%` }} />
-                    </div>
-
                     {learningActionError && <p role="alert" className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-200">{learningActionError}</p>}
                     {currentLearning.lessons.length ? (
-                      <ol className="mt-5 space-y-4">
-                        {currentLearning.lessons.map((lesson, index) => {
-                          const isCompleted = currentLearning.enrollment.completedLessons?.some((lessonId) => String(lessonId) === lesson._id);
-                          const isLocked = lesson.isLocked === true;
-                          return (
-                            <li key={lesson._id} className="rounded-2xl border border-slate-200 bg-slate-50 p-5 dark:border-slate-800 dark:bg-slate-900/50">
-                              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                                <div>
-                                  <p className="text-xs font-bold uppercase tracking-[0.15em] text-green-700 dark:text-green-400">Lesson {index + 1}</p>
-                                  {lesson.moduleTitle && <p className="mt-1 text-xs font-semibold text-slate-500">{lesson.moduleTitle}</p>}
-                                  <h3 className="mt-1 text-lg font-bold text-slate-950 dark:text-white">{lesson.title}</h3>
-                                  {lesson.description && <p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">{lesson.description}</p>}
-                                  {lesson.estimatedMinutes && <p className="mt-2 text-xs font-semibold text-slate-500">{lesson.estimatedMinutes} min study time</p>}
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => handleLessonComplete(lesson._id)}
-                                  disabled={isCompleted || isLocked || completingLessonId !== null}
-                                  className={`shrink-0 rounded-xl border px-4 py-2 text-sm font-bold disabled:cursor-default disabled:opacity-60 ${
-                                    isLocked
-                                      ? "border-slate-300 text-slate-500 dark:border-slate-700 dark:text-slate-400"
-                                      : "border-green-600 text-green-700 dark:text-green-400"
-                                  }`}
-                                >
-                                  {isCompleted ? "Completed" : isLocked ? "Locked" : completingLessonId === lesson._id ? "Saving..." : "Mark complete"}
-                                </button>
-                              </div>
-                              {isLocked ? (
-                                <p className="mt-4 flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
-                                  <LockKeyhole aria-hidden="true" size={16} />
-                                  Complete the previous lesson to unlock this lesson.
-                                </p>
-                              ) : (
-                                <>
-                                  {(lesson.englishContent || lesson.content) && (
-                                    <section className="mt-4 rounded-xl bg-white p-4 dark:bg-slate-950">
-                                      <h4 className="text-sm font-bold uppercase tracking-wide text-slate-500">Lesson</h4>
-                                      <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-slate-700 dark:text-slate-300">{lesson.englishContent || lesson.content}</p>
-                                    </section>
-                                  )}
-                                  {lesson.introduction && <section className="mt-4 rounded-xl bg-white p-4 dark:bg-slate-950"><h4 className="text-sm font-bold uppercase tracking-wide text-slate-500">Introduction</h4><p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-slate-700 dark:text-slate-300">{lesson.introduction}</p></section>}
-                                  {lesson.stepByStep && <section className="mt-4 rounded-xl bg-white p-4 dark:bg-slate-950"><h4 className="text-sm font-bold uppercase tracking-wide text-slate-500">Step-by-step explanation</h4><p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-slate-700 dark:text-slate-300">{lesson.stepByStep}</p></section>}
-                                  {lesson.practicalExamples && <section className="mt-4 rounded-xl bg-white p-4 dark:bg-slate-950"><h4 className="text-sm font-bold uppercase tracking-wide text-slate-500">Practical examples</h4><p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-slate-700 dark:text-slate-300">{lesson.practicalExamples}</p></section>}
-                                  {lesson.codeExamples && (
-                                    <pre className="mt-4 overflow-x-auto rounded-xl bg-slate-950 p-4 text-sm leading-6 text-green-200"><code>{lesson.codeExamples}</code></pre>
-                                  )}
-                                  {lesson.expectedOutput && <section className="mt-4 rounded-xl border border-slate-200 p-4 dark:border-slate-700"><h4 className="font-bold">Expected output</h4><pre className="mt-2 overflow-x-auto whitespace-pre-wrap text-sm">{lesson.expectedOutput}</pre></section>}
-                                  {lesson.importantPoints && <section className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/30"><h4 className="font-bold text-amber-900 dark:text-amber-200">Important points</h4><p className="mt-2 whitespace-pre-wrap text-sm leading-7">{lesson.importantPoints}</p></section>}
-                                  {lesson.exercises && (
-                                    <section className="mt-4 rounded-xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-900 dark:bg-blue-950/30">
-                                      <h4 className="font-bold text-blue-900 dark:text-blue-200">Practical exercise</h4>
-                                      <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-blue-900 dark:text-blue-100">{lesson.exercises}</p>
-                                    </section>
-                                  )}
-                                  {lesson.oromoSummary && (
-                                    <section lang="om" className="mt-4 rounded-xl border border-green-200 bg-green-50 p-4 dark:border-green-900 dark:bg-green-950/30">
-                                      <h4 className="font-bold text-green-900 dark:text-green-200">Cuunfaa Barnootaa — Afaan Oromoo</h4>
-                                      <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-green-900 dark:text-green-100">{lesson.oromoSummary}</p>
-                                    </section>
-                                  )}
-                                  {lesson.pdfUrl && <LessonPdf url={lesson.pdfUrl} />}
-                                  {lesson.quiz && <LessonQuiz lessonId={lesson._id} quiz={lesson.quiz} lastAttempt={lesson.lastQuizAttempt} onPassed={() => setLearningRevision((revision) => revision + 1)} />}
-                                  {lesson.videoUrl && <a href={lesson.videoUrl} target="_blank" rel="noreferrer" className="mt-4 inline-flex text-sm font-semibold text-blue-700 underline dark:text-blue-400">Open lesson video</a>}
-                                  {lesson.resources?.length > 0 && (
-                                    <ul className="mt-4 flex flex-wrap gap-3">
-                                      {lesson.resources.map((resource, resourceIndex) => (
-                                        <li key={`${lesson._id}-${resourceIndex}`}>
-                                          <a href={resource} target="_blank" rel="noreferrer" className="text-sm font-semibold text-blue-700 underline dark:text-blue-400">Resource {resourceIndex + 1}</a>
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  )}
-                                </>
-                              )}
-                            </li>
-                          );
-                        })}
-                      </ol>
+                      <StudentLearningWorkspace
+                        courseTitle={course.title}
+                        enrollment={currentLearning.enrollment}
+                        lessons={currentLearning.lessons}
+                        lessonGroups={lessonGroups}
+                        activeLesson={activeLesson}
+                        activeLessonIndex={activeLessonIndex}
+                        previousLesson={previousLesson}
+                        nextLesson={nextLesson}
+                        completedLessonIds={completedLessonIds}
+                        savingPositionId={savingPositionId}
+                        completingLessonId={completingLessonId}
+                        onSelectLesson={handleSetCurrentLesson}
+                        onCompleteLesson={handleLessonComplete}
+                        onPersonalDataUpdated={(lessonId, updates) => {
+                          const { lastActivityAt, ...lessonUpdates } = updates;
+                          setLearningData((current) => current?.courseId === course._id
+                            && current?.studentId === user?._id
+                            && current?.revision === learningRevision
+                            ? {
+                                ...current,
+                                enrollment: { ...current.enrollment, lastActivityAt },
+                                lessons: current.lessons.map((lesson) => (
+                                  lesson._id === lessonId ? { ...lesson, ...lessonUpdates } : lesson
+                                )),
+                              }
+                            : current);
+                        }}
+                        onQuizPassed={() => setLearningRevision((revision) => revision + 1)}
+                      />
                     ) : (
                       <p className="mt-5 rounded-xl border border-slate-200 p-4 text-sm text-slate-600 dark:border-slate-800 dark:text-slate-300">No published lessons are available yet.</p>
                     )}
@@ -418,6 +472,262 @@ function CourseDetails() {
           </div>
         </div>
       </div>
+    </section>
+  );
+}
+
+function StudentLearningWorkspace({
+  courseTitle,
+  enrollment,
+  lessons,
+  lessonGroups,
+  activeLesson,
+  activeLessonIndex,
+  previousLesson,
+  nextLesson,
+  completedLessonIds,
+  savingPositionId,
+  completingLessonId,
+  onSelectLesson,
+  onCompleteLesson,
+  onPersonalDataUpdated,
+  onQuizPassed,
+}) {
+  const progress = Math.min(100, Math.max(0, enrollment.progress || 0));
+  const [lessonSearch, setLessonSearch] = useState("");
+  const filteredLessonGroups = useMemo(() => {
+    const searchTerm = lessonSearch.trim().toLowerCase();
+    return lessonGroups
+      .map((group) => ({
+        ...group,
+        lessons: group.lessons.filter((lesson) => (
+          !searchTerm
+          || `${lesson.title} ${lesson.description || ""} ${group.title}`.toLowerCase().includes(searchTerm)
+        )),
+      }))
+      .filter((group) => group.lessons.length > 0);
+  }, [lessonGroups, lessonSearch]);
+
+  return (
+    <div className="mt-5 grid min-w-0 gap-5 lg:grid-cols-[17rem_minmax(0,1fr)]">
+      <details open className="min-w-0 rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950">
+        <summary className="cursor-pointer rounded-t-2xl bg-slate-100 px-4 py-4 font-bold text-slate-950 dark:bg-slate-900 dark:text-white">
+          Course contents
+          <span className="mt-1 block text-xs font-normal text-slate-500">{progress}% complete · {lessons.length} lessons</span>
+        </summary>
+        <div className="max-h-[70vh] space-y-2 overflow-y-auto p-3">
+          <label className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-slate-500 dark:border-slate-800">
+            <Search aria-hidden="true" size={16} />
+            <span className="sr-only">Search lessons</span>
+            <input
+              type="search"
+              value={lessonSearch}
+              onChange={(event) => setLessonSearch(event.target.value)}
+              placeholder="Search lessons"
+              className="min-w-0 flex-1 bg-transparent text-sm text-slate-900 outline-none placeholder:text-slate-400 dark:text-white"
+            />
+          </label>
+          {filteredLessonGroups.map((group) => {
+            const requiredLessons = group.lessons.filter((lesson) => lesson.isRequired !== false);
+            const groupCompletedCount = requiredLessons.filter((lesson) => completedLessonIds.has(String(lesson._id))).length;
+            return (
+              <details key={group.id} open={group.lessons.some((lesson) => lesson._id === activeLesson?._id)} className="rounded-xl border border-slate-200 dark:border-slate-800">
+                <summary className="cursor-pointer px-3 py-3 text-sm font-bold text-slate-800 dark:text-slate-200">
+                  {group.title}
+                  <span className="ml-2 text-xs font-normal text-slate-500">{requiredLessons.length ? `${groupCompletedCount}/${requiredLessons.length} required` : "Optional lessons"}</span>
+                </summary>
+                <ol className="space-y-1 px-2 pb-2">
+                  {group.lessons.map((lesson) => {
+                    const isCompleted = completedLessonIds.has(String(lesson._id));
+                    const isCurrent = lesson._id === activeLesson?._id;
+                    const isLocked = lesson.isLocked === true;
+                    return (
+                      <li key={lesson._id}>
+                        <button
+                          type="button"
+                          onClick={() => onSelectLesson(lesson)}
+                          disabled={isLocked || savingPositionId !== null}
+                          aria-current={isCurrent ? "step" : undefined}
+                          className={`flex w-full min-w-0 items-start gap-2 rounded-lg px-2.5 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-60 ${
+                            isCurrent
+                              ? "bg-green-100 font-bold text-green-950 dark:bg-green-950/60 dark:text-green-200"
+                              : "text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-900"
+                          }`}
+                        >
+                          {isLocked ? (
+                            <LockKeyhole aria-hidden="true" size={15} className="mt-0.5 shrink-0" />
+                          ) : isCompleted ? (
+                            <CheckCircle2 aria-hidden="true" size={15} className="mt-0.5 shrink-0 text-green-600" />
+                          ) : (
+                            <span aria-hidden="true" className="mt-1.5 size-2 shrink-0 rounded-full bg-slate-400" />
+                          )}
+                          <span className="min-w-0 flex-1 break-words">{lesson.title}</span>
+                          {lesson.isBookmarked && <Bookmark aria-hidden="true" size={14} className="shrink-0 text-amber-600 dark:text-amber-400" />}
+                          <span className={`shrink-0 text-[10px] font-semibold uppercase ${isLocked ? "text-slate-500" : isCompleted ? "text-green-700 dark:text-green-400" : "text-slate-500"}`}>
+                            {isLocked ? "Locked" : isCompleted ? "Completed" : isCurrent ? "Current" : "Available"}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </details>
+            );
+          })}
+          {!filteredLessonGroups.length && <p role="status" className="rounded-lg px-2 py-3 text-sm text-slate-500">No lessons match “{lessonSearch}”.</p>}
+        </div>
+      </details>
+
+      <article id={activeLesson ? `lesson-${activeLesson._id}` : undefined} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950 sm:p-6">
+        {activeLesson ? (
+          <>
+            <header className="border-b border-slate-200 pb-5 dark:border-slate-800">
+              <p className="text-xs font-bold uppercase tracking-[0.16em] text-green-700 dark:text-green-400">{courseTitle}</p>
+              <p className="mt-2 text-sm text-slate-500">{activeLesson.moduleTitle || "Course lessons"} · Lesson {activeLessonIndex + 1} of {lessons.length}</p>
+              <h3 className="mt-2 break-words text-2xl font-black text-slate-950 dark:text-white sm:text-3xl">{activeLesson.title}</h3>
+              {activeLesson.estimatedMinutes && <p className="mt-2 text-sm text-slate-500">{activeLesson.estimatedMinutes} min study time</p>}
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <span className={`rounded-full px-3 py-1 text-xs font-bold ${completedLessonIds.has(String(activeLesson._id)) ? "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300" : "bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-300"}`}>
+                  {completedLessonIds.has(String(activeLesson._id)) ? "Completed" : "Current lesson"}
+                </span>
+                <span className="text-xs text-slate-500">Course progress: {progress}%</span>
+              </div>
+              <div
+                role="progressbar"
+                aria-label={`${courseTitle} completion`}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progress}
+                className="mt-3 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800"
+              >
+                <div className="h-full rounded-full bg-green-500 transition-[width]" style={{ width: `${progress}%` }} />
+              </div>
+              <LessonPersonalTools
+                key={`${activeLesson._id}-personal-tools`}
+                lessonId={activeLesson._id}
+                isBookmarked={activeLesson.isBookmarked}
+                personalNote={activeLesson.personalNote}
+                onUpdated={onPersonalDataUpdated}
+              />
+            </header>
+
+            <div className="mt-5 min-w-0 space-y-4">
+              {activeLesson.description && <LessonTextSection title="Lesson overview" content={activeLesson.description} />}
+              {activeLesson.introduction && <LessonTextSection title="Introduction" content={activeLesson.introduction} />}
+              {activeLesson.learningObjectives?.length > 0 && (
+                <section lang="en" className="rounded-xl bg-slate-50 p-4 dark:bg-slate-900/70">
+                  <h4 className="font-bold text-slate-950 dark:text-white">Learning objectives</h4>
+                  <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-7 text-slate-700 dark:text-slate-300">
+                    {activeLesson.learningObjectives.map((objective, index) => <li key={`${activeLesson._id}-objective-${index}`}>{objective}</li>)}
+                  </ul>
+                </section>
+              )}
+              {(activeLesson.englishContent || activeLesson.content) && (
+                <LessonTextSection title="Detailed explanation (English)" content={activeLesson.englishContent || activeLesson.content} />
+              )}
+              {activeLesson.stepByStep && <LessonTextSection title="Step-by-step teaching" content={activeLesson.stepByStep} />}
+              {activeLesson.practicalExamples && <LessonTextSection title="Practical examples" content={activeLesson.practicalExamples} />}
+              {activeLesson.codeExamples && (
+                <section className="min-w-0 rounded-xl bg-slate-950 p-4">
+                  <h4 className="mb-3 font-bold text-slate-100">Code example</h4>
+                  <LessonCodeBlock code={activeLesson.codeExamples} language={activeLesson.codeLanguage} />
+                </section>
+              )}
+              {activeLesson.codeLineExplanations && <LessonTextSection title="Important code lines explained" content={activeLesson.codeLineExplanations} />}
+              {activeLesson.expectedOutput && (
+                <section className="min-w-0 rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+                  <h4 className="font-bold text-slate-950 dark:text-white">Expected output</h4>
+                  <div className="mt-2 break-words text-sm"><LessonMarkdown content={activeLesson.expectedOutput} /></div>
+                </section>
+              )}
+              {activeLesson.commonMistakes && <LessonTextSection title="Common mistakes" content={activeLesson.commonMistakes} />}
+              {activeLesson.importantPoints && <LessonTextSection title="Important points" content={activeLesson.importantPoints} />}
+              {activeLesson.exercises && <LessonTextSection title="Practice exercise" content={activeLesson.exercises} />}
+              {activeLesson.quiz && (
+                <LessonQuiz
+                  key={activeLesson._id}
+                  lessonId={activeLesson._id}
+                  quiz={activeLesson.quiz}
+                  lastAttempt={activeLesson.lastQuizAttempt}
+                  attemptsUsed={activeLesson.quizAttemptsUsed || 0}
+                  onPassed={onQuizPassed}
+                />
+              )}
+              {activeLesson.videoUrl && <a href={activeLesson.videoUrl} target="_blank" rel="noreferrer" className="inline-flex text-sm font-semibold text-blue-700 underline dark:text-blue-400">Open lesson video</a>}
+              {activeLesson.resources?.length > 0 && (
+                <ul className="flex flex-wrap gap-3">
+                  {activeLesson.resources.map((resource, index) => (
+                    <li key={`${activeLesson._id}-resource-${index}`}>
+                      <a href={resource} target="_blank" rel="noreferrer" className="text-sm font-semibold text-blue-700 underline dark:text-blue-400">Resource {index + 1}</a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {activeLesson.pdfUrl && <LessonPdf url={activeLesson.pdfUrl} />}
+              {activeLesson.oromoSummary && (
+                <section lang="om" className="rounded-xl border border-green-200 bg-green-50 p-4 dark:border-green-900 dark:bg-green-950/30">
+                  <h4 className="font-bold text-green-900 dark:text-green-200">Cuunfaa Barnootaa — Afaan Oromoo</h4>
+                  <div className="mt-2 text-sm text-green-900 dark:text-green-100"><LessonMarkdown content={activeLesson.oromoSummary} /></div>
+                </section>
+              )}
+            </div>
+
+            <div className="mt-6 flex flex-col gap-3 border-t border-slate-200 pt-5 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
+              <button
+                type="button"
+                onClick={() => onSelectLesson(previousLesson)}
+                disabled={!previousLesson || previousLesson.isLocked || savingPositionId !== null}
+                className="inline-flex min-w-0 items-center justify-center gap-2 rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-700 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-200"
+              >
+                <ChevronLeft aria-hidden="true" size={16} />
+                <span className="truncate">{previousLesson ? `Previous: ${previousLesson.title}` : "Previous lesson"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onCompleteLesson(activeLesson._id)}
+                disabled={
+                  completedLessonIds.has(String(activeLesson._id))
+                  || completingLessonId !== null
+                  || savingPositionId !== null
+                  || Boolean(activeLesson.quiz && !activeLesson.lastQuizAttempt?.passed)
+                }
+                className="rounded-xl bg-green-500 px-4 py-2.5 text-sm font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {completedLessonIds.has(String(activeLesson._id))
+                  ? "Lesson completed"
+                  : completingLessonId === activeLesson._id
+                    ? "Saving progress..."
+                    : activeLesson.quiz && !activeLesson.lastQuizAttempt?.passed
+                      ? "Pass the quiz to complete"
+                      : "Mark lesson complete"}
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectLesson(nextLesson)}
+                disabled={!nextLesson || nextLesson.isLocked || savingPositionId !== null}
+                className="inline-flex min-w-0 items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50 dark:bg-green-500 dark:text-slate-950"
+              >
+                <span className="truncate">{nextLesson ? `Next: ${nextLesson.title}` : "Next lesson"}</span>
+                <ChevronRight aria-hidden="true" size={16} />
+              </button>
+            </div>
+          </>
+        ) : (
+          <p className="rounded-xl border border-slate-200 p-5 text-sm text-slate-600 dark:border-slate-800 dark:text-slate-300">
+            No published lessons are currently available to continue. Contact the course administrator if this seems incorrect.
+          </p>
+        )}
+      </article>
+    </div>
+  );
+}
+
+function LessonTextSection({ title, content }) {
+  if (!content) return null;
+  return (
+    <section lang="en" className="min-w-0 rounded-xl bg-slate-50 p-4 dark:bg-slate-900/70">
+      <h4 className="font-bold text-slate-950 dark:text-white">{title}</h4>
+      <div className="mt-2 break-words text-sm"><LessonMarkdown content={content} /></div>
     </section>
   );
 }
@@ -559,11 +869,118 @@ function LessonPdf({ url }) {
   );
 }
 
-function LessonQuiz({ lessonId, quiz, lastAttempt, onPassed }) {
+function LessonPersonalTools({ lessonId, isBookmarked = false, personalNote = "", onUpdated }) {
+  const [bookmarked, setBookmarked] = useState(isBookmarked);
+  const [note, setNote] = useState(personalNote);
+  const [isSaving, setIsSaving] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    setBookmarked(isBookmarked);
+    setNote(personalNote || "");
+  }, [isBookmarked, lessonId, personalNote]);
+
+  const saveBookmark = async () => {
+    setIsSaving("bookmark");
+    setError("");
+    setNotice("");
+    try {
+      const { data } = await api.put(
+        `/students/lessons/${lessonId}/bookmark`,
+        { isBookmarked: !bookmarked },
+        { authTokenKey: "amade_student_token" },
+      );
+      setBookmarked(data.data.isBookmarked);
+      setNotice(data.data.isBookmarked ? "Lesson bookmarked." : "Bookmark removed.");
+      onUpdated(lessonId, { isBookmarked: data.data.isBookmarked, lastActivityAt: data.data.lastActivityAt });
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || "Bookmark could not be updated.");
+    } finally {
+      setIsSaving("");
+    }
+  };
+
+  const saveNote = async (event) => {
+    event.preventDefault();
+    setIsSaving("note");
+    setError("");
+    setNotice("");
+    try {
+      const { data } = await api.put(
+        `/students/lessons/${lessonId}/note`,
+        { note },
+        { authTokenKey: "amade_student_token" },
+      );
+      setNote(data.data.note);
+      setNotice(data.data.note ? "Personal note saved." : "Personal note cleared.");
+      onUpdated(lessonId, { personalNote: data.data.note, lastActivityAt: data.data.lastActivityAt });
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || "Personal note could not be saved.");
+    } finally {
+      setIsSaving("");
+    }
+  };
+
+  return (
+    <section className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/70">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h4 className="font-bold text-slate-950 dark:text-white">Personal learning tools</h4>
+          <p className="mt-1 text-xs text-slate-500">Bookmarks and notes are private to your student account.</p>
+        </div>
+        <button
+          type="button"
+          onClick={saveBookmark}
+          disabled={Boolean(isSaving)}
+          aria-pressed={bookmarked}
+          className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold disabled:opacity-60 dark:border-slate-700"
+        >
+          <Bookmark aria-hidden="true" size={16} fill={bookmarked ? "currentColor" : "none"} />
+          {isSaving === "bookmark" ? "Saving..." : bookmarked ? "Bookmarked" : "Bookmark lesson"}
+        </button>
+      </div>
+      <form onSubmit={saveNote} className="mt-4">
+        <label htmlFor={`personal-note-${lessonId}`} className="text-sm font-semibold">Private lesson note</label>
+        <textarea
+          id={`personal-note-${lessonId}`}
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          disabled={Boolean(isSaving)}
+          maxLength={5000}
+          rows={4}
+          placeholder="Write a note only you can see..."
+          className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal dark:border-slate-700 dark:bg-slate-950"
+        />
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs text-slate-500">{note.length}/5000 characters · Save an empty note to clear it.</span>
+          <button
+            type="submit"
+            disabled={Boolean(isSaving)}
+            className="rounded-lg bg-slate-950 px-3 py-2 text-sm font-bold text-white disabled:opacity-60 dark:bg-green-500 dark:text-slate-950"
+          >
+            {isSaving === "note" ? "Saving..." : "Save note"}
+          </button>
+        </div>
+      </form>
+      {error && <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-300">{error}</p>}
+      {notice && <p role="status" className="mt-3 text-sm text-green-700 dark:text-green-300">{notice}</p>}
+    </section>
+  );
+}
+
+function LessonQuiz({ lessonId, quiz, lastAttempt, attemptsUsed, onPassed }) {
   const [answers, setAnswers] = useState({});
   const [result, setResult] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const currentAttemptsUsed = result?.attemptsUsed ?? attemptsUsed;
+  const attemptsRemaining = quiz.maxAttempts > 0
+    ? Math.max(0, quiz.maxAttempts - currentAttemptsUsed)
+    : null;
+  const alreadyPassed = Boolean(result?.passed || lastAttempt?.passed);
+  const isAttemptLimitReached = attemptsRemaining === 0;
+  const isQuizUnavailable = alreadyPassed || isAttemptLimitReached;
 
   const submit = async (event) => {
     event.preventDefault();
@@ -605,19 +1022,26 @@ function LessonQuiz({ lessonId, quiz, lastAttempt, onPassed }) {
       {!result && lastAttempt && (
         <p className="mt-3 text-xs text-slate-500">Latest attempt: {lastAttempt.score}% · {lastAttempt.passed ? "Passed" : "Not passed"}</p>
       )}
+      <p className="mt-2 text-xs text-slate-500">
+        {quiz.maxAttempts > 0
+          ? `Attempts used: ${currentAttemptsUsed}/${quiz.maxAttempts} · Remaining: ${attemptsRemaining}`
+          : `Attempts used: ${currentAttemptsUsed} · Unlimited attempts`}
+      </p>
+      {alreadyPassed && <p className="mt-3 text-sm font-semibold text-green-700 dark:text-green-300">This quiz is already passed.</p>}
+      {!alreadyPassed && isAttemptLimitReached && <p className="mt-3 text-sm font-semibold text-amber-800 dark:text-amber-300">No attempts remain. Contact your instructor if you need another attempt.</p>}
       <form onSubmit={submit} className="mt-4 space-y-5">
         {quiz.questions.map((question, index) => (
           <fieldset key={question._id} className="space-y-2">
             <legend className="font-semibold">{index + 1}. {question.prompt}</legend>
             {question.options.map((option, optionIndex) => (
               <label key={`${question._id}-${optionIndex}`} className="flex items-start gap-2 text-sm text-slate-700 dark:text-slate-300">
-                <input type="radio" name={`quiz-${lessonId}-${question._id}`} value={optionIndex} checked={answers[question._id] === optionIndex} onChange={() => setAnswers((current) => ({ ...current, [question._id]: optionIndex }))} className="mt-1 accent-green-600" />
+                <input type="radio" disabled={isQuizUnavailable} name={`quiz-${lessonId}-${question._id}`} value={optionIndex} checked={answers[question._id] === optionIndex} onChange={() => setAnswers((current) => ({ ...current, [question._id]: optionIndex }))} className="mt-1 accent-green-600" />
                 <span>{option}</span>
               </label>
             ))}
           </fieldset>
         ))}
-        <button type="submit" disabled={isSubmitting} className="rounded-xl bg-green-500 px-4 py-2.5 text-sm font-bold text-slate-950 disabled:opacity-60">{isSubmitting ? "Submitting..." : "Submit quiz"}</button>
+        {!isQuizUnavailable && <button type="submit" disabled={isSubmitting} className="rounded-xl bg-green-500 px-4 py-2.5 text-sm font-bold text-slate-950 disabled:opacity-60">{isSubmitting ? "Submitting..." : "Submit quiz"}</button>}
       </form>
     </section>
   );

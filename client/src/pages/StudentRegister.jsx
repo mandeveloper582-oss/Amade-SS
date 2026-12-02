@@ -24,7 +24,10 @@ function StudentRegister() {
     return <div className="grid min-h-screen place-items-center text-slate-600">Restoring secure session...</div>;
   }
   if (user) {
-    return <Navigate to="/student/dashboard" replace />;
+    const redirectTo = location.state?.enrollCourse
+      ? `/academy/${location.state.enrollCourse}?enroll=1`
+      : location.state?.redirectTo || "/student/dashboard";
+    return <Navigate to={redirectTo} replace />;
   }
 
   const handleSubmit = async (event) => {
