@@ -8,6 +8,8 @@ const Service = require('../models/Service');
 const Lesson = require('../models/Lesson');
 const CourseModule = require('../models/CourseModule');
 const QuizAttempt = require('../models/QuizAttempt');
+const CertificateRequest = require('../models/CertificateRequest');
+const Certificate = require('../models/Certificate');
 const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess } = require('../utils/apiResponse');
 
@@ -19,6 +21,7 @@ const getStats = asyncHandler(async (req, res) => {
     totalCourses,
     publishedCourses,
     comingSoonCourses,
+    draftCourses,
     totalEnrollments,
     totalProjects,
     publishedProjects,
@@ -31,6 +34,14 @@ const getStats = asyncHandler(async (req, res) => {
     publishedModules,
     enrollmentAnalytics,
     quizAnalytics,
+    activeLearners,
+    pendingCertificateRequests,
+    approvedCertificateRequests,
+    rejectedCertificateRequests,
+    approvedCertificates,
+    recentCertificateRequests,
+    lessonPerformance,
+    quizPerformance,
   ] = await Promise.all([
     User.countDocuments(),
     User.countDocuments({ role: 'student' }),
@@ -38,6 +49,7 @@ const getStats = asyncHandler(async (req, res) => {
     Course.countDocuments(),
     Course.countDocuments({ status: 'published', isPublished: true }),
     Course.countDocuments({ status: 'coming_soon' }),
+    Course.countDocuments({ status: 'draft', isPublished: false }),
     Enrollment.countDocuments(),
     Project.countDocuments(),
     Project.countDocuments({ isPublished: true }),
@@ -69,6 +81,33 @@ const getStats = asyncHandler(async (req, res) => {
         },
       },
     ]),
+    Enrollment.distinct('student', { status: 'active' }),
+    CertificateRequest.countDocuments({ status: 'pending' }),
+    CertificateRequest.countDocuments({ status: 'approved' }),
+    CertificateRequest.countDocuments({ status: 'rejected' }),
+    Certificate.countDocuments(),
+    CertificateRequest.find({})
+      .populate('student', 'name')
+      .populate('course', 'title')
+      .populate('certificate', 'certificateNumber')
+      .sort({ updatedAt: -1 })
+      .limit(5)
+      .lean(),
+    Lesson.aggregate([
+      { $match: { isPublished: true } },
+      { $lookup: { from: 'quizattempts', localField: '_id', foreignField: 'lesson', as: 'attempts' } },
+      { $project: { _id: 1, title: 1, course: 1, attempts: { $size: '$attempts' } } },
+      { $sort: { attempts: -1 } },
+      { $limit: 10 },
+    ]),
+    QuizAttempt.aggregate([
+      { $group: { _id: '$lesson', attempts: { $sum: 1 }, averageScore: { $avg: '$score' }, passed: { $sum: { $cond: ['$passed', 1, 0] } } } },
+      { $sort: { attempts: -1 } },
+      { $limit: 10 },
+      { $lookup: { from: 'lessons', localField: '_id', foreignField: '_id', as: 'lesson' } },
+      { $unwind: '$lesson' },
+      { $project: { _id: 1, title: '$lesson.title', course: '$lesson.course', attempts: 1, averageScore: { $round: ['$averageScore', 1] }, passed: 1 } },
+    ]),
   ]);
   const enrollmentStats = enrollmentAnalytics[0] || { count: 0, averageProgress: 0, completed: 0 };
   const quizStats = quizAnalytics[0] || { count: 0, averageScore: 0, passed: 0 };
@@ -97,7 +136,13 @@ const getStats = asyncHandler(async (req, res) => {
     totalCourses,
     publishedCourses,
     comingSoonCourses,
+    draftCourses,
     totalEnrollments,
+    activeLearners: activeLearners.length,
+    pendingCertificateRequests,
+    approvedCertificateRequests,
+    rejectedCertificateRequests,
+    approvedCertificates,
     totalProjects,
     publishedProjects,
     totalServices,
@@ -114,6 +159,9 @@ const getStats = asyncHandler(async (req, res) => {
     quizAttempts: quizStats.count,
     averageQuizScore: Number((quizStats.averageScore || 0).toFixed(1)),
     quizPassRate: quizStats.count ? Number(((quizStats.passed / quizStats.count) * 100).toFixed(1)) : 0,
+    recentCertificateRequests,
+    lessonPerformance,
+    quizPerformance,
     recentEnrollments,
     recentMessages,
     recentUsers,

@@ -6,6 +6,9 @@ const {
   getMyCourses,
   getCourseLessons,
   getProgress,
+  getLearningHistory,
+  updateLessonBookmark,
+  updateLessonNote,
   markLessonComplete,
   getDashboard,
   getAdminStudents,
@@ -15,7 +18,12 @@ const {
 const { protect, authorize } = require('../middleware/authMiddleware');
 const validateRequest = require('../middleware/validateMiddleware');
 const { updateProfileValidator } = require('../validators/studentValidator');
-const { requestCertificate, getCertificateRequestStatus } = require('../controllers/certificateController');
+const {
+  requestCertificate,
+  getCertificateRequestStatus,
+  getMyCertificateRequests,
+  downloadCertificate,
+} = require('../controllers/certificateController');
 
 const router = express.Router();
 
@@ -27,10 +35,15 @@ router.put('/profile', protect, authorize('student'), updateProfileValidator, va
 router.get('/dashboard', protect, authorize('student'), getDashboard);
 router.get('/courses', protect, authorize('student'), getAvailableCourses);
 router.get('/my-courses', protect, authorize('student'), getMyCourses);
+router.get('/certificates', protect, authorize('student'), getMyCertificateRequests);
 router.post('/courses/:courseId/certificate', protect, authorize('student'), requestCertificate);
 router.get('/courses/:courseId/certificate/status', protect, authorize('student'), getCertificateRequestStatus);
+router.get('/courses/:courseId/certificate/download', protect, authorize('student'), downloadCertificate);
 router.get('/courses/:courseId/lessons', protect, authorize('student'), getCourseLessons);
+router.get('/learning-history', protect, authorize('student'), getLearningHistory);
 router.get('/progress', protect, authorize('student'), getProgress);
+router.put('/lessons/:lessonId/bookmark', protect, authorize('student'), updateLessonBookmark);
+router.put('/lessons/:lessonId/note', protect, authorize('student'), updateLessonNote);
 router.put('/lessons/:lessonId/complete', protect, authorize('student'), markLessonComplete);
 
 module.exports = router;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
-import { BookOpen, BriefcaseBusiness, GraduationCap, LogOut, UserCircle2 } from "lucide-react";
+import { Bell, BookOpen, BriefcaseBusiness, GraduationCap, LogOut, UserCircle2 } from "lucide-react";
 import ThemeSelector from "../components/ThemeSelector";
 import { useStudentAuth } from "../context/studentAuthContextValue";
 import api from "../services/api";
@@ -11,6 +11,9 @@ function StudentDashboard() {
   const [courses, setCourses] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
+  const [notifications, setNotifications] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [notificationError, setNotificationError] = useState("");
 
   useEffect(() => {
     if (!user) return undefined;
@@ -20,15 +23,23 @@ function StudentDashboard() {
       setError("");
 
       try {
-        const [dashboardResponse, myCoursesResponse] = await Promise.all([
+        const [dashboardResponse, myCoursesResponse, notificationResponse] = await Promise.all([
           api.get("/students/dashboard"),
           api.get("/students/my-courses"),
+          api.get("/notifications", { params: { limit: 8 } }),
         ]);
 
         setDashboard(dashboardResponse.data.data);
         setCourses(myCoursesResponse.data.data || []);
+        setNotifications(notificationResponse.data.data.notifications || []);
+        setUnreadCount(notificationResponse.data.data.unreadCount || 0);
+        setNotificationError("");
       } catch (requestError) {
-        setError(requestError.response?.data?.message || "Your student dashboard could not be loaded.");
+        if (requestError.config?.url?.startsWith("/notifications")) {
+          setNotificationError(requestError.response?.data?.message || "Notifications could not be loaded.");
+        } else {
+          setError(requestError.response?.data?.message || "Your student dashboard could not be loaded.");
+        }
       } finally {
         setIsLoading(false);
       }
@@ -48,6 +59,28 @@ function StudentDashboard() {
 
   const totalCompleted = dashboard?.totalCompleted ?? 0;
   const totalEnrollments = dashboard?.totalEnrollments ?? 0;
+
+  const markNotificationRead = async (notificationId) => {
+    try {
+      await api.patch(`/notifications/${notificationId}/read`);
+      setNotifications((current) => current.map((notification) => (
+        notification._id === notificationId ? { ...notification, isRead: true } : notification
+      )));
+      setUnreadCount((current) => Math.max(0, current - 1));
+    } catch (requestError) {
+      setNotificationError(requestError.response?.data?.message || "Notification could not be updated.");
+    }
+  };
+
+  const markAllRead = async () => {
+    try {
+      await api.patch("/notifications/read-all");
+      setNotifications((current) => current.map((notification) => ({ ...notification, isRead: true })));
+      setUnreadCount(0);
+    } catch (requestError) {
+      setNotificationError(requestError.response?.data?.message || "Notifications could not be updated.");
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
@@ -130,6 +163,43 @@ function StudentDashboard() {
               <Link to="/student/profile" className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-800 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
                 Edit profile <span>→</span>
               </Link>
+            </div>
+
+            <div className="mt-6 border-t border-slate-200 pt-5 dark:border-slate-800">
+              <div className="flex items-center justify-between gap-3">
+                <p className="flex items-center gap-2 font-bold"><Bell aria-hidden="true" size={18} /> Notifications {unreadCount > 0 ? `(${unreadCount})` : ""}</p>
+                {unreadCount > 0 && <button type="button" onClick={markAllRead} className="text-xs font-bold text-green-700 underline dark:text-green-300">Mark all read</button>}
+              </div>
+              {notificationError && <p role="alert" className="mt-3 text-xs text-red-700 dark:text-red-300">{notificationError}</p>}
+              {notifications.length ? (
+                <ul className="mt-3 space-y-2">
+                  {notifications.slice(0, 5).map((notification) => (
+                    <li key={notification._id}>
+                      {notification.link ? (
+                        <Link
+                          to={notification.link}
+                          onClick={() => !notification.isRead && markNotificationRead(notification._id)}
+                          className={`block rounded-xl border px-3 py-3 text-sm ${notification.isRead ? "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300" : "border-green-200 bg-green-50 text-slate-900 dark:border-green-900 dark:bg-green-950/30 dark:text-white"}`}
+                        >
+                          <span className="font-bold">{notification.title}</span>
+                          <span className="mt-1 block text-xs">{notification.message}</span>
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => !notification.isRead && markNotificationRead(notification._id)}
+                          className={`w-full rounded-xl border px-3 py-3 text-left text-sm ${notification.isRead ? "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300" : "border-green-200 bg-green-50 text-slate-900 dark:border-green-900 dark:bg-green-950/30 dark:text-white"}`}
+                        >
+                          <span className="font-bold">{notification.title}</span>
+                          <span className="mt-1 block text-xs">{notification.message}</span>
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-3 text-sm text-slate-500">No notifications yet.</p>
+              )}
             </div>
           </div>
         </section>

@@ -21,6 +21,7 @@ const moduleRoutes = require('./routes/moduleRoutes');
 const certificateRoutes = require('./routes/certificateRoutes');
 const courseProjectRoutes = require('./routes/courseProjectRoutes');
 const studentRoutes = require('./routes/studentRoutes');
+const notificationRoutes = require('./routes/notificationRoutes');
 const { isDatabaseConnected } = require('./config/db');
 
 const app = express();
@@ -115,6 +116,7 @@ app.use('/api/quizzes', quizRoutes);
 app.use('/api/modules', moduleRoutes);
 app.use('/api/certificates', certificateRoutes);
 app.use('/api/final-projects', courseProjectRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 app.use(notFoundMiddleware);
 app.use(errorMiddleware);

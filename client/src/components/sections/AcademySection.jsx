@@ -1,36 +1,107 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { BookOpen, BriefcaseBusiness, CheckCircle2, Code2 } from "lucide-react";
+import { BookOpen, BriefcaseBusiness, CheckCircle2, ChevronLeft, ChevronRight, Code2 } from "lucide-react";
 import Button from "../Button";
 import SectionTitle from "../SectionTitle";
 import { courses } from "../../data/courses";
 import api, { resolveMediaUrl } from "../../services/api";
 
 const courseIcons = [Code2, BookOpen, BriefcaseBusiness];
+const catalogPageSize = 9;
+const catalogRequestLimit = 100;
 
 function AcademySection() {
   const [databaseCourses, setDatabaseCourses] = useState([]);
   const [catalogError, setCatalogError] = useState("");
+  const [isLoading, setIsLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("");
+  const [level, setLevel] = useState("");
+  const [page, setPage] = useState(1);
 
   useEffect(() => {
     let active = true;
-    api.get("/courses", { params: { limit: 100 } })
-      .then(({ data }) => {
-        if (active) setDatabaseCourses(data.data?.data || []);
-      })
-      .catch(() => {
-        if (active) setCatalogError("The live course catalog is unavailable. Showing the existing Academy information.");
-      });
+    const controller = new AbortController();
 
+    const loadCatalog = async () => {
+      setIsLoading(true);
+      setCatalogError("");
+      try {
+        const firstResponse = await api.get("/courses", {
+          params: { page: 1, limit: catalogRequestLimit },
+          signal: controller.signal,
+        });
+        const firstPage = firstResponse.data.data;
+        const allCourses = firstPage?.data || [];
+        const pageCount = firstPage?.pagination?.pages || 1;
+        const remainingPages = await Promise.all(
+          Array.from({ length: Math.max(0, pageCount - 1) }, (_, index) =>
+            api.get("/courses", {
+              params: { page: index + 2, limit: catalogRequestLimit },
+              signal: controller.signal,
+            }),
+          ),
+        );
+        allCourses.push(...remainingPages.flatMap((response) => response.data.data?.data || []));
+        if (active) setDatabaseCourses(allCourses);
+      } catch (requestError) {
+        if (active && requestError.name !== "CanceledError") {
+          setCatalogError("The live course catalog is unavailable. Showing the existing Academy information.");
+        }
+      } finally {
+        if (active) setIsLoading(false);
+      }
+    };
+
+    loadCatalog();
     return () => {
       active = false;
+      controller.abort();
     };
   }, []);
 
-  const visibleCourses = [
-    ...courses.map((course) => ({ ...course, isDatabaseCourse: false })),
-    ...databaseCourses.map((course) => ({ ...course, isDatabaseCourse: true })),
-  ];
+  const allCourses = useMemo(() => {
+    const databaseTitles = new Set(databaseCourses.map((course) => course.title?.trim().toLowerCase()));
+    return [
+      ...databaseCourses.map((course) => ({ ...course, isDatabaseCourse: true })),
+      ...courses
+        .filter((course) => !databaseTitles.has(course.title.trim().toLowerCase()))
+        .map((course) => ({ ...course, isDatabaseCourse: false })),
+    ];
+  }, [databaseCourses]);
+  const categories = useMemo(
+    () => [...new Set(allCourses.map((course) => course.category).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    [allCourses],
+  );
+  const levels = useMemo(
+    () => [...new Set(["Beginner", "Intermediate", "Advanced", ...allCourses.map((course) => course.level).filter(Boolean)])]
+      .sort((a, b) => a.localeCompare(b)),
+    [allCourses],
+  );
+  const filteredCourses = useMemo(() => {
+    const normalizedSearch = search.trim().toLowerCase();
+    return allCourses.filter((course) => {
+      const searchableText = [
+        course.title,
+        course.description,
+        course.category,
+        course.level,
+        ...(course.technologies || []),
+      ].filter(Boolean).join(" ").toLowerCase();
+      const courseLevels = course.level?.toLowerCase().split(/\s*(?:,|\/|&|\bto\b)\s*/) || [];
+      const normalizedLevel = level.toLowerCase();
+      return (!normalizedSearch || searchableText.includes(normalizedSearch))
+        && (!category || course.category === category)
+        && (!level || course.level?.toLowerCase() === normalizedLevel || courseLevels.includes(normalizedLevel));
+    });
+  }, [allCourses, category, level, search]);
+  const pageCount = Math.max(1, Math.ceil(filteredCourses.length / catalogPageSize));
+  const pageCourses = filteredCourses.slice((page - 1) * catalogPageSize, page * catalogPageSize);
+
+  const updateFilter = (setter, value) => {
+    setter(value);
+    setPage(1);
+  };
 
   return (
     <section className="bg-slate-950 py-24 text-white">
@@ -43,15 +114,46 @@ function AcademySection() {
 
         {catalogError && <p role="status" className="mt-8 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-200">{catalogError}</p>}
 
-        <div className="mt-14 grid gap-6 md:grid-cols-2 xl:grid-cols-3">
-          {visibleCourses.map((course, index) => {
+        <div className="mt-10 grid gap-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(12rem,0.5fr)_minmax(12rem,0.5fr)]">
+          <label className="text-sm font-semibold text-slate-300">
+            Search courses
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => updateFilter(setSearch, event.target.value)}
+              placeholder="Title, topic, or technology"
+              className="mt-2 w-full rounded-xl border border-white/15 bg-slate-900 px-3 py-2.5 text-white placeholder:text-slate-500"
+            />
+          </label>
+          <label className="text-sm font-semibold text-slate-300">
+            Category
+            <select value={category} onChange={(event) => updateFilter(setCategory, event.target.value)} className="mt-2 w-full rounded-xl border border-white/15 bg-slate-900 px-3 py-2.5 text-white">
+              <option value="">All categories</option>
+              {categories.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </label>
+          <label className="text-sm font-semibold text-slate-300">
+            Level
+            <select value={level} onChange={(event) => updateFilter(setLevel, event.target.value)} className="mt-2 w-full rounded-xl border border-white/15 bg-slate-900 px-3 py-2.5 text-white">
+              <option value="">All levels</option>
+              {levels.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </label>
+        </div>
+
+        {isLoading && <p role="status" className="mt-8 text-center text-slate-300">Loading courses...</p>}
+        {!isLoading && filteredCourses.length === 0 && <p className="mt-8 rounded-2xl border border-white/10 p-8 text-center text-slate-300">No courses match these filters.</p>}
+
+        <div className="mt-8 grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+          {pageCourses.map((course, index) => {
             const Icon = courseIcons[index % courseIcons.length];
-            const isPublished = course.status === "published" && course.isPublished;
+            const isPublished = course.status === "published" && course.isPublished !== false;
+            const isInformationOnly = !course.isDatabaseCourse && isPublished;
             const courseId = course._id || course.id;
 
             return (
               <motion.article
-                key={course.id}
+                key={`${course.isDatabaseCourse ? "database" : "static"}-${courseId}`}
                 initial={{ opacity: 0, y: 20 }}
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true, amount: 0.35 }}
@@ -64,8 +166,8 @@ function AcademySection() {
                   <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-green-500 text-slate-950">
                     <Icon size={23} />
                   </div>
-                  <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${isPublished ? "bg-green-500 text-slate-950" : "bg-amber-400/10 text-amber-300"}`}>
-                    {isPublished ? "Published" : "Coming Soon"}
+                  <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${isPublished && !isInformationOnly ? "bg-green-500 text-slate-950" : "bg-amber-400/10 text-amber-300"}`}>
+                    {isPublished ? (isInformationOnly ? "Information only" : "Published") : "Coming Soon"}
                   </span>
                 </div>
 
@@ -85,7 +187,7 @@ function AcademySection() {
                   </div>
                   {isPublished ? (
                     <Button to={`/academy/${courseId}`} variant="primary" icon={false} className="px-4 py-2.5 text-xs">
-                      View Course
+                      {isInformationOnly ? "View Details" : "View Course"}
                     </Button>
                   ) : (
                     <span className="text-xs font-bold uppercase tracking-[0.14em] text-amber-300">Coming Soon</span>
@@ -95,6 +197,18 @@ function AcademySection() {
             );
           })}
         </div>
+
+        {!isLoading && filteredCourses.length > catalogPageSize && (
+          <nav aria-label="Course catalog pagination" className="mt-8 flex items-center justify-center gap-4">
+            <button type="button" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page <= 1} aria-label="Previous courses page" className="grid size-10 place-items-center rounded-lg border border-white/20 text-white disabled:cursor-not-allowed disabled:opacity-40">
+              <ChevronLeft aria-hidden="true" size={18} />
+            </button>
+            <span className="text-sm text-slate-300">Page {page} of {pageCount}</span>
+            <button type="button" onClick={() => setPage((current) => Math.min(pageCount, current + 1))} disabled={page >= pageCount} aria-label="Next courses page" className="grid size-10 place-items-center rounded-lg border border-white/20 text-white disabled:cursor-not-allowed disabled:opacity-40">
+              <ChevronRight aria-hidden="true" size={18} />
+            </button>
+          </nav>
+        )}
 
         <div className="mt-10">
           <Button to="/academy">Explore Academy</Button>

@@ -29,7 +29,11 @@ export function StudentAuthProvider({ children }) {
             clearSession();
           }
         })
-        .catch(() => clearSession())
+        .catch((requestError) => {
+          if (requestError?.response?.status === 401 || requestError?.response?.status === 404) {
+            clearSession();
+          }
+        })
         .finally(() => setIsLoading(false));
     }
 
