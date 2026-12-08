@@ -8,6 +8,8 @@ import { useStudentAuth } from "../context/studentAuthContextValue";
 import LessonMarkdown, { LessonCodeBlock } from "../components/LessonMarkdown";
 import api, { resolveMediaUrl } from "../services/api";
 
+const EMPTY_LESSONS = [];
+
 function CourseDetails() {
   const { id } = useParams();
   const location = useLocation();
@@ -41,7 +43,7 @@ function CourseDetails() {
     ? learningData
     : null;
   const isLearningLoading = Boolean(isDatabaseCourse && user && !currentLearning);
-  const lessons = currentLearning?.lessons || [];
+  const lessons = currentLearning?.lessons || EMPTY_LESSONS;
   const enrollment = currentLearning?.enrollment || null;
   const completedLessonIds = useMemo(
     () => new Set((enrollment?.completedLessons || []).map(String)),
@@ -79,17 +81,18 @@ function CourseDetails() {
   const nextLesson = activeLessonIndex >= 0 && activeLessonIndex < lessons.length - 1
     ? lessons[activeLessonIndex + 1]
     : null;
+  const activeLessonId = activeLesson?._id;
 
   useEffect(() => {
-    if (!requestedLessonId || !activeLesson) return undefined;
+    if (!requestedLessonId || !activeLessonId) return undefined;
     const timer = window.setTimeout(() => {
-      document.getElementById(`lesson-${activeLesson._id}`)?.scrollIntoView({
+      document.getElementById(`lesson-${activeLessonId}`)?.scrollIntoView({
         behavior: "smooth",
         block: "start",
       });
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [activeLesson?._id, requestedLessonId]);
+  }, [activeLessonId, requestedLessonId]);
 
   useEffect(() => {
     let active = true;
@@ -875,11 +878,6 @@ function LessonPersonalTools({ lessonId, isBookmarked = false, personalNote = ""
   const [isSaving, setIsSaving] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-
-  useEffect(() => {
-    setBookmarked(isBookmarked);
-    setNote(personalNote || "");
-  }, [isBookmarked, lessonId, personalNote]);
 
   const saveBookmark = async () => {
     setIsSaving("bookmark");

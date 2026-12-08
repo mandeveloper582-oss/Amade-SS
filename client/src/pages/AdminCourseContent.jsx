@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { ArrowLeft, BookOpen, ChevronDown, ChevronUp, LogOut, Plus, Save, Trash2 } from "lucide-react";
 import { useAdminAuth } from "../context/adminAuthContextValue";
@@ -87,9 +87,9 @@ function AdminCourseContent() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [reload, setReload] = useState(0);
-  const lessonInitialSnapshot = useRef("");
+  const [lessonInitialSnapshot, setLessonInitialSnapshot] = useState("");
   const lessonIsDirty = Boolean(lessonForm)
-    && JSON.stringify(lessonForm) !== lessonInitialSnapshot.current;
+    && JSON.stringify(lessonForm) !== lessonInitialSnapshot;
 
   useEffect(() => {
     if (!lessonIsDirty) return undefined;
@@ -149,7 +149,7 @@ function AdminCourseContent() {
     setEditingLesson(null);
     setShowLessonPreview(false);
     setLessonTemplate("");
-    lessonInitialSnapshot.current = "";
+    setLessonInitialSnapshot("");
   };
   const startNewLesson = () => {
     if (!canDiscardLessonChanges()) return;
@@ -158,7 +158,7 @@ function AdminCourseContent() {
     setLessonForm(initial);
     setShowLessonPreview(false);
     setLessonTemplate("");
-    lessonInitialSnapshot.current = JSON.stringify(initial);
+    setLessonInitialSnapshot(JSON.stringify(initial));
   };
   const saveFinalProject = async (event) => {
     event.preventDefault();
@@ -251,7 +251,7 @@ function AdminCourseContent() {
       setEditingLesson(null);
       setShowLessonPreview(false);
       setLessonTemplate("");
-      lessonInitialSnapshot.current = "";
+      setLessonInitialSnapshot("");
       setNotice("Lesson saved as a draft or published according to its status.");
       refresh();
     } catch (requestError) {
@@ -378,7 +378,7 @@ function AdminCourseContent() {
       order: lesson.order || 1,
     };
     setLessonForm(initial);
-    lessonInitialSnapshot.current = JSON.stringify(initial);
+    setLessonInitialSnapshot(JSON.stringify(initial));
     setShowLessonPreview(false);
     setLessonTemplate("");
     setError("");
@@ -402,7 +402,7 @@ function AdminCourseContent() {
     delete initial.__v;
     setEditingLesson(null);
     setLessonForm(initial);
-    lessonInitialSnapshot.current = JSON.stringify(initial);
+    setLessonInitialSnapshot(JSON.stringify(initial));
     setShowLessonPreview(false);
     setLessonTemplate("");
     setNotice("A draft copy is ready. Save it to create the duplicate lesson.");

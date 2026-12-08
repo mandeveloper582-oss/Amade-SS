@@ -61,6 +61,8 @@ before(async () => {
     title: 'LMS Integration Test',
     slug: 'lms-integration-test',
     description: 'Temporary test course',
+    category: 'Integration fixture',
+    level: 'Advanced',
     status: 'published',
     isPublished: true,
     learningObjectives: ['Understand course fundamentals'],
