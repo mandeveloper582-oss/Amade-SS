@@ -317,6 +317,8 @@ function CourseDetails() {
   const prerequisites = course.prerequisites || [];
   const technologies = course.technologies || [];
   const isPublished = course.status === "published" && course.isPublished !== false;
+  const isEnrollmentOpen = isDatabaseCourse && isPublished;
+  const isInformationOnly = !isDatabaseCourse && isPublished;
 
   return (
     <section className="py-16 sm:py-24">
@@ -334,8 +336,8 @@ function CourseDetails() {
                 <p className="text-sm font-bold uppercase tracking-[0.18em] text-green-600 dark:text-green-400">{course.category}</p>
                 <h1 className="mt-2 text-3xl font-black text-slate-950 dark:text-white sm:text-4xl">{course.title}</h1>
               </div>
-              <span className={`inline-flex w-fit rounded-full px-3 py-1.5 text-xs font-bold uppercase tracking-[0.12em] ${isPublished ? "bg-green-500 text-slate-950" : "bg-amber-400/10 text-amber-700 dark:text-amber-300"}`}>
-                {isPublished ? "Open for enrollment" : "Coming Soon"}
+              <span className={`inline-flex w-fit rounded-full px-3 py-1.5 text-xs font-bold uppercase tracking-[0.12em] ${isEnrollmentOpen ? "bg-green-500 text-slate-950" : "bg-amber-400/10 text-amber-700 dark:text-amber-300"}`}>
+                {isEnrollmentOpen ? "Open for enrollment" : isInformationOnly ? "Information only" : "Coming Soon"}
               </span>
             </div>
 
@@ -410,13 +412,13 @@ function CourseDetails() {
                 {user && <Link to="/student/courses" className="font-bold underline">Open My Courses</Link>}
               </p>
             )}
-            {isDatabaseCourse && isPublished && (
+            {isEnrollmentOpen && (
               <button onClick={handleEnrollClick} disabled={currentEnrollmentResult.isEnrolling} className="mt-8 rounded-xl bg-green-500 px-6 py-3 font-bold text-slate-950 transition hover:bg-green-400 disabled:cursor-not-allowed disabled:opacity-60">
                 {currentEnrollmentResult.isEnrolling ? "Enrolling..." : user ? "Enroll Now" : "Sign in to Enroll"}
               </button>
             )}
-            {!isDatabaseCourse && course.status === "published" && (
-              <p className="mt-8 text-sm text-slate-500">Enrollment for this course is not available through the student portal yet.</p>
+            {isInformationOnly && (
+              <p className="mt-8 text-sm text-slate-500">This course information is for reference only. Enrollment is not available through the student portal.</p>
             )}
 
             {isDatabaseCourse && user && (

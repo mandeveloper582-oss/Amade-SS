@@ -148,6 +148,7 @@ function AcademySection() {
           {pageCourses.map((course, index) => {
             const Icon = courseIcons[index % courseIcons.length];
             const isPublished = course.status === "published" && course.isPublished !== false;
+            const isInformationOnly = !course.isDatabaseCourse && isPublished;
             const courseId = course._id || course.id;
 
             return (
@@ -165,8 +166,8 @@ function AcademySection() {
                   <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-green-500 text-slate-950">
                     <Icon size={23} />
                   </div>
-                  <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${isPublished ? "bg-green-500 text-slate-950" : "bg-amber-400/10 text-amber-300"}`}>
-                    {isPublished ? "Published" : "Coming Soon"}
+                  <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${isPublished && !isInformationOnly ? "bg-green-500 text-slate-950" : "bg-amber-400/10 text-amber-300"}`}>
+                    {isPublished ? (isInformationOnly ? "Information only" : "Published") : "Coming Soon"}
                   </span>
                 </div>
 
@@ -186,7 +187,7 @@ function AcademySection() {
                   </div>
                   {isPublished ? (
                     <Button to={`/academy/${courseId}`} variant="primary" icon={false} className="px-4 py-2.5 text-xs">
-                      View Course
+                      {isInformationOnly ? "View Details" : "View Course"}
                     </Button>
                   ) : (
                     <span className="text-xs font-bold uppercase tracking-[0.14em] text-amber-300">Coming Soon</span>
