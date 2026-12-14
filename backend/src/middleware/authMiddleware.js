@@ -13,28 +13,35 @@ const protect = async (req, res, next) => {
     return sendError(res, 'Not authorized, token missing.', 401);
   }
 
+  const jwtSecret = process.env.JWT_SECRET;
+  if (!jwtSecret) {
+    return sendError(res, 'Authentication configuration is missing.', 500);
+  }
+
+  let decoded;
   try {
-    const jwtSecret = process.env.JWT_SECRET;
-    if (!jwtSecret) {
-      return sendError(res, 'Authentication configuration is missing.', 500);
-    }
-
-    const decoded = jwt.verify(token, jwtSecret);
-    const user = await User.findById(decoded.id || decoded.sub || decoded._id).select('-password');
-
-    if (!user) {
-      return sendError(res, 'User not found.', 404);
-    }
-
-    if (!user.isActive) {
-      return sendError(res, 'This account is inactive.', 401);
-    }
-
-    req.user = user;
-    next();
+    decoded = jwt.verify(token, jwtSecret);
   } catch (error) {
     return sendError(res, 'Invalid or expired token.', 401);
   }
+
+  let user;
+  try {
+    user = await User.findById(decoded.id || decoded.sub || decoded._id).select('-password');
+  } catch (error) {
+    return next(error);
+  }
+
+  if (!user) {
+    return sendError(res, 'User not found.', 404);
+  }
+
+  if (!user.isActive) {
+    return sendError(res, 'This account is inactive.', 401);
+  }
+
+  req.user = user;
+  return next();
 };
 
 const authorize = (...allowedRoles) => (req, res, next) => {

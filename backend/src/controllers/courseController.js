@@ -3,10 +3,50 @@ const Course = require('../models/Course');
 const Lesson = require('../models/Lesson');
 const Enrollment = require('../models/Enrollment');
 const CourseModule = require('../models/CourseModule');
+const User = require('../models/User');
 const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess, sendError } = require('../utils/apiResponse');
 const slugify = require('../utils/slugify');
-const { buildStudentLessonView } = require('../utils/lessonAccess');
+const createNotification = require('../utils/createNotification');
+const {
+  buildStudentLessonView,
+  calculateRequiredLessonProgress,
+  getOrderedPublishedLessons,
+  getRequiredPublishedLessons,
+  getStudentVisiblePublishedLessons,
+} = require('../utils/lessonAccess');
+
+const validatePublishableCourse = (course) => {
+  const requiredTextFields = [
+    ['title', course.title],
+    ['description', course.description],
+    ['category', course.category],
+    ['level', course.level],
+    ['duration', course.duration],
+  ];
+  const missingField = requiredTextFields.find(([, value]) => typeof value !== 'string' || !value.trim());
+  if (missingField) {
+    return `Add a course ${missingField[0]} before publishing.`;
+  }
+  if (!Array.isArray(course.learningObjectives) || !course.learningObjectives.some(
+    (objective) => typeof objective === 'string' && objective.trim(),
+  )) {
+    return 'Add at least one learning objective before publishing.';
+  }
+  return null;
+};
+
+const announcePublishedCourse = async (course) => {
+  if (course.status !== 'published' || !course.isPublished) return;
+  const students = await User.find({ role: 'student', isActive: true }).select('_id').lean();
+  await Promise.all(students.map((student) => createNotification({
+    recipient: student._id,
+    type: 'new_course',
+    title: 'New course available',
+    message: `${course.title} is now available in the AMADE Academy.`,
+    link: `/academy/${course._id}`,
+  })));
+};
 
 const getAdminCourses = asyncHandler(async (req, res) => {
   const page = Number(req.query.page || 1);
@@ -55,39 +95,70 @@ const getAdminCourses = asyncHandler(async (req, res) => {
 });
 
 const getCourses = asyncHandler(async (req, res) => {
-  const { page = 1, limit = 10, search = '', category = '', status = '' } = req.query;
+  if ((req.query.page !== undefined && typeof req.query.page !== 'string')
+    || (req.query.limit !== undefined && typeof req.query.limit !== 'string')) {
+    return sendError(res, 'Page and limit must be single numeric values.', 400);
+  }
+
+  const rawPage = req.query.page === undefined ? 1 : Number(req.query.page);
+  const rawLimit = req.query.limit === undefined ? 10 : Number(req.query.limit);
+  const { search = '', category = '', level = '', status = '' } = req.query;
+
+  if (!Number.isInteger(rawPage) || rawPage < 1
+    || !Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 100) {
+    return sendError(res, 'Page must be positive and limit must be between 1 and 100.', 400);
+  }
+  if ([search, category, level, status].some((value) => typeof value !== 'string')) {
+    return sendError(res, 'Search, category, level, and status must be single text values.', 400);
+  }
+  if (search.length > 100 || category.length > 100 || level.length > 100) {
+    return sendError(res, 'Search, category, and level must be 100 characters or fewer.', 400);
+  }
+  if (status && !['draft', 'coming_soon', 'published', 'archived'].includes(status)) {
+    return sendError(res, 'Invalid course status filter.', 400);
+  }
+
   const query = {};
 
   if (search) {
+    const escapedSearch = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const expression = new RegExp(escapedSearch, 'i');
     query.$or = [
-      { title: { $regex: search, $options: 'i' } },
-      { description: { $regex: search, $options: 'i' } },
-      { category: { $regex: search, $options: 'i' } },
+      { title: expression },
+      { description: expression },
+      { category: expression },
     ];
   }
 
-  if (category) query.category = category;
+  if (category.trim()) query.category = category.trim();
+  if (level.trim()) {
+    const escapedLevel = level.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    query.level = new RegExp(`^${escapedLevel}$`, 'i');
+  }
   if (status) query.status = status;
 
-  const skip = (Number(page) - 1) * Number(limit);
+  const skip = (rawPage - 1) * rawLimit;
   const activeQuery = req.user ? query : { ...query, status: 'published', isPublished: true };
 
+  const coursesQuery = Course.find(activeQuery);
+  if (!req.user) coursesQuery.select('-finalProject');
+
   const [data, total] = await Promise.all([
-    Course.find(activeQuery)
+    coursesQuery
       .populate('instructor', 'name')
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .skip(skip)
-      .limit(Number(limit)),
+      .limit(rawLimit),
     Course.countDocuments(activeQuery),
   ]);
 
   return sendSuccess(res, 'Courses fetched successfully.', {
     data,
     pagination: {
-      page: Number(page),
-      limit: Number(limit),
+      page: rawPage,
+      limit: rawLimit,
       total,
-      pages: Math.ceil(total / Number(limit)) || 0,
+      pages: Math.ceil(total / rawLimit) || 0,
     },
   });
 });
@@ -95,7 +166,9 @@ const getCourses = asyncHandler(async (req, res) => {
 const getCourseById = asyncHandler(async (req, res) => {
   const identifier = req.params.id || req.params.slug || req.params.identifier;
   const query = mongoose.isValidObjectId(identifier) ? { _id: identifier } : { slug: identifier };
-  const course = await Course.findOne(query).populate('instructor', 'name');
+  const courseQuery = Course.findOne(query).populate('instructor', 'name');
+  if (!req.user) courseQuery.select('-finalProject');
+  const course = await courseQuery;
 
   if (!course) {
     return sendError(res, 'Course not found.', 404);
@@ -105,15 +178,64 @@ const getCourseById = asyncHandler(async (req, res) => {
     return sendError(res, 'Course is not available for public access.', 403);
   }
 
+  if (!req.user && course.isCurriculumPublic) {
+    const modules = await CourseModule.find({
+      course: course._id,
+      isPublished: true,
+    })
+      .select('_id title description order')
+      .sort({ order: 1, _id: 1 })
+      .lean();
+    const moduleIds = modules.map((module) => module._id);
+    const lessons = await Lesson.find({
+      course: course._id,
+      isPublished: true,
+      $or: [
+        { module: { $in: moduleIds } },
+        { module: null },
+      ],
+    })
+      .select('_id module title description estimatedMinutes order')
+      .sort({ order: 1, _id: 1 })
+      .lean();
+    const curriculumPreview = modules.map((module) => ({
+      ...module,
+      lessons: lessons.filter((lesson) => String(lesson.module) === String(module._id)),
+    }));
+    const ungroupedLessons = lessons.filter((lesson) => !lesson.module);
+
+    if (ungroupedLessons.length) {
+      curriculumPreview.push({
+        _id: null,
+        title: 'Course lessons',
+        description: '',
+        order: modules.length + 1,
+        lessons: ungroupedLessons,
+      });
+    }
+
+    return sendSuccess(res, 'Course fetched successfully.', {
+      ...course.toObject(),
+      curriculumPreview,
+    });
+  }
+
   return sendSuccess(res, 'Course fetched successfully.', course);
 });
 
 const createCourse = asyncHandler(async (req, res) => {
   const {
     title, description, thumbnail, category, status, duration,
-    level, technologies, price, isPublished, learningObjectives, prerequisites,
+    level, technologies, price, isPublished, isCurriculumPublic, learningObjectives, prerequisites,
   } = req.body;
   const normalizedStatus = status || 'draft';
+  if (normalizedStatus === 'published' && isPublished === true) {
+    const validationError = validatePublishableCourse(req.body);
+    if (validationError) {
+      return sendError(res, validationError, 400);
+    }
+  }
+
   const course = await Course.create({
     title,
     description,
@@ -127,8 +249,10 @@ const createCourse = asyncHandler(async (req, res) => {
     learningObjectives,
     prerequisites,
     isPublished: normalizedStatus === 'published' && isPublished === true,
+    isCurriculumPublic: isCurriculumPublic === true,
     slug: slugify(title),
   });
+  await announcePublishedCourse(course);
 
   return sendSuccess(res, 'Course created successfully.', course, 201);
 });
@@ -143,11 +267,26 @@ const updateCourse = asyncHandler(async (req, res) => {
   if (!course) {
     return sendError(res, 'Course not found.', 404);
   }
+  const wasPublished = course.status === 'published' && course.isPublished;
+
+  const nextStatus = req.body.status !== undefined
+    ? req.body.status
+    : req.body.isPublished === true
+      ? 'published'
+      : course.status;
+  const nextIsPublished = nextStatus === 'published'
+    && (req.body.isPublished !== undefined ? req.body.isPublished === true : course.isPublished);
+  if (nextIsPublished && !course.isPublished) {
+    const validationError = validatePublishableCourse({ ...course.toObject(), ...req.body });
+    if (validationError) {
+      return sendError(res, validationError, 400);
+    }
+  }
 
   const editableFields = [
     'title', 'description', 'thumbnail', 'category', 'status',
     'duration', 'level', 'technologies', 'price',
-    'learningObjectives', 'prerequisites',
+    'learningObjectives', 'prerequisites', 'isCurriculumPublic',
   ];
   editableFields.forEach((field) => {
     if (req.body[field] !== undefined) {
@@ -165,6 +304,9 @@ const updateCourse = asyncHandler(async (req, res) => {
     && (req.body.isPublished !== undefined ? req.body.isPublished === true : course.isPublished);
 
   await course.save();
+  if (!wasPublished && course.status === 'published' && course.isPublished) {
+    await announcePublishedCourse(course);
+  }
   return sendSuccess(res, 'Course updated successfully.', course);
 });
 
@@ -252,7 +394,9 @@ const getCourseLessons = asyncHandler(async (req, res) => {
 
   const lessonFilter = { course: courseId };
   if (req.user.role === 'student') lessonFilter.isPublished = true;
-  const lessons = await Lesson.find(lessonFilter).sort({ order: 1, _id: 1 }).lean();
+  const lessons = req.user.role === 'student'
+    ? await getOrderedPublishedLessons(courseId)
+    : await Lesson.find(lessonFilter).sort({ order: 1, _id: 1 }).lean();
   const visibleLessons = req.user.role === 'student'
     ? await buildStudentLessonView(lessons, studentEnrollment, req.user._id)
     : lessons;
@@ -266,9 +410,24 @@ const getCourseEnrollmentStatus = asyncHandler(async (req, res) => {
   }
 
   const enrollment = await Enrollment.findOne({ student: req.user._id, course: req.params.courseId });
+  let visibleEnrollment = enrollment;
+  if (enrollment && req.user.role === 'student') {
+    const [visibleLessons, requiredLessons] = await Promise.all([
+      getStudentVisiblePublishedLessons(req.params.courseId),
+      getRequiredPublishedLessons(req.params.courseId),
+    ]);
+    visibleEnrollment = {
+      ...enrollment.toObject(),
+      ...calculateRequiredLessonProgress(
+        visibleLessons,
+        requiredLessons,
+        enrollment.completedLessons,
+      ),
+    };
+  }
   return sendSuccess(res, 'Enrollment status fetched successfully.', {
     course,
-    enrollment,
+    enrollment: visibleEnrollment,
   });
 });
 

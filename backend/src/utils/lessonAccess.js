@@ -2,13 +2,88 @@ const Quiz = require('../models/Quiz');
 const QuizAttempt = require('../models/QuizAttempt');
 const CourseModule = require('../models/CourseModule');
 const Lesson = require('../models/Lesson');
+const Enrollment = require('../models/Enrollment');
+const StudentLessonData = require('../models/StudentLessonData');
+
+const getOrderedPublishedLessons = async (courseId) => {
+  const [lessons, modules] = await Promise.all([
+    Lesson.find({ course: courseId, isPublished: true }).lean(),
+    CourseModule.find({ course: courseId }).select('_id order').lean(),
+  ]);
+  const moduleOrderById = new Map(modules.map((module) => [String(module._id), module.order]));
+
+  return lessons.sort((left, right) => {
+    const leftModuleOrder = left.module
+      ? moduleOrderById.get(String(left.module)) ?? Number.MAX_SAFE_INTEGER
+      : Number.MAX_SAFE_INTEGER;
+    const rightModuleOrder = right.module
+      ? moduleOrderById.get(String(right.module)) ?? Number.MAX_SAFE_INTEGER
+      : Number.MAX_SAFE_INTEGER;
+
+    return leftModuleOrder - rightModuleOrder
+      || left.order - right.order
+      || String(left._id).localeCompare(String(right._id));
+  });
+};
+
+const getStudentVisiblePublishedLessons = async (courseId) => {
+  const [lessons, publishedModules] = await Promise.all([
+    getOrderedPublishedLessons(courseId),
+    CourseModule.find({ course: courseId, isPublished: true }).select('_id').lean(),
+  ]);
+  const publishedModuleIds = new Set(publishedModules.map((module) => String(module._id)));
+
+  return lessons.filter((lesson) => !lesson.module || publishedModuleIds.has(String(lesson.module)));
+};
+
+const getRequiredPublishedLessons = async (courseId) => {
+  const lessons = await getStudentVisiblePublishedLessons(courseId);
+  return lessons.filter((lesson) => lesson.isRequired !== false);
+};
+
+const calculateRequiredLessonProgress = (visibleLessons, requiredLessons, completedLessons) => {
+  const completedLessonIds = new Set((completedLessons || []).map((lesson) => (
+    String(lesson?._id || lesson)
+  )));
+  const completedLessonCount = requiredLessons.filter((lesson) => (
+    completedLessonIds.has(String(lesson._id))
+  )).length;
+  const progress = requiredLessons.length
+    ? Math.min(100, Math.round((completedLessonCount / requiredLessons.length) * 100))
+    : visibleLessons.length
+      ? 100
+      : 0;
+
+  return {
+    progress,
+    completedLessonCount,
+    requiredLessonCount: requiredLessons.length,
+  };
+};
+
+const refreshActiveEnrollmentProgress = async (courseId) => {
+  const [visibleLessons, enrollments] = await Promise.all([
+    getStudentVisiblePublishedLessons(courseId),
+    Enrollment.find({ course: courseId, status: 'active' }),
+  ]);
+  const requiredLessons = visibleLessons.filter((lesson) => lesson.isRequired !== false);
+
+  await Promise.all(enrollments.map(async (enrollment) => {
+    enrollment.progress = calculateRequiredLessonProgress(
+      visibleLessons,
+      requiredLessons,
+      enrollment.completedLessons,
+    ).progress;
+    await enrollment.save();
+  }));
+};
 
 const buildStudentLessonView = async (lessons, enrollment, studentId) => {
   const lessonIds = lessons.map((lesson) => lesson._id);
   const moduleIds = lessons.map((lesson) => lesson.module).filter(Boolean);
-  const [quizzes, attempts, modules] = await Promise.all([
+  const [quizzes, attempts, modules, personalLessonData] = await Promise.all([
     lessonIds.length
-      ? Quiz.find({ lesson: { $in: lessonIds } }).select('lesson title instructions passScore questions').lean()
+      ? Quiz.find({ lesson: { $in: lessonIds } }).select('lesson title instructions passScore maxAttempts questions').lean()
       : [],
     lessonIds.length
       ? QuizAttempt.find({ student: studentId, lesson: { $in: lessonIds } })
@@ -18,12 +93,22 @@ const buildStudentLessonView = async (lessons, enrollment, studentId) => {
     moduleIds.length
       ? CourseModule.find({ _id: { $in: moduleIds }, isPublished: true }).select('_id title order').lean()
       : [],
+    lessonIds.length
+      ? StudentLessonData.find({ student: studentId, lesson: { $in: lessonIds } })
+          .select('lesson isBookmarked note')
+          .lean()
+      : [],
   ]);
   const quizByLesson = new Map(quizzes.map((quiz) => [String(quiz.lesson), quiz]));
   const publishedModuleById = new Map(modules.map((module) => [String(module._id), module]));
   const latestAttemptByLesson = new Map();
+  const passedQuizLessonIds = new Set();
+  const attemptCountByLesson = new Map();
+  const personalDataByLesson = new Map(personalLessonData.map((item) => [String(item.lesson), item]));
   attempts.forEach((attempt) => {
     const key = String(attempt.lesson);
+    attemptCountByLesson.set(key, (attemptCountByLesson.get(key) || 0) + 1);
+    if (attempt.passed) passedQuizLessonIds.add(key);
     if (!latestAttemptByLesson.has(key)) {
       latestAttemptByLesson.set(key, attempt);
     }
@@ -32,20 +117,21 @@ const buildStudentLessonView = async (lessons, enrollment, studentId) => {
 
   return lessons.map((lesson, index) => {
     const lessonId = String(lesson._id);
-    const previousLesson = index > 0 ? lessons[index - 1] : null;
-    const previousLessonId = previousLesson ? String(previousLesson._id) : null;
-    const previousQuiz = previousLessonId ? quizByLesson.get(previousLessonId) : null;
-    const previousAttempt = previousLessonId ? latestAttemptByLesson.get(previousLessonId) : null;
-    const previousModuleIsAvailable = !previousLesson?.module
-      || publishedModuleById.has(String(previousLesson.module));
-    const previousLessonPassed = previousModuleIsAvailable && (
-      completedLessonIds.has(previousLessonId)
-      || Boolean(previousQuiz && previousAttempt?.passed)
-    );
+    const requiredPreviousLessons = lessons.slice(0, index).filter((previousLesson) => (
+      previousLesson.isRequired !== false
+      && (!previousLesson.module || publishedModuleById.has(String(previousLesson.module)))
+    ));
+    const hasIncompleteRequiredLesson = requiredPreviousLessons.some((previousLesson) => {
+      const previousLessonId = String(previousLesson._id);
+      return quizByLesson.has(previousLessonId)
+        ? !passedQuizLessonIds.has(previousLessonId)
+        : !completedLessonIds.has(previousLessonId);
+    });
     const module = lesson.module ? publishedModuleById.get(String(lesson.module)) : null;
     const moduleIsAvailable = !lesson.module || Boolean(module);
-    const isLocked = !moduleIsAvailable || (index > 0 && !previousLessonPassed);
+    const isLocked = !moduleIsAvailable || hasIncompleteRequiredLesson;
     const attempt = latestAttemptByLesson.get(lessonId) || null;
+    const personalData = personalDataByLesson.get(lessonId);
     const quiz = quizByLesson.get(lessonId) || null;
     const visibleQuiz = quiz
       ? {
@@ -67,10 +153,13 @@ const buildStudentLessonView = async (lessons, enrollment, studentId) => {
         'introduction',
         'stepByStep',
         'practicalExamples',
+        'commonMistakes',
         'expectedOutput',
         'importantPoints',
         'oromoSummary',
         'codeExamples',
+        'codeLanguage',
+        'codeLineExplanations',
         'exercises',
         'videoUrl',
         'resources',
@@ -103,6 +192,9 @@ const buildStudentLessonView = async (lessons, enrollment, studentId) => {
             createdAt: attempt.createdAt,
           }
         : null,
+      quizAttemptsUsed: !isLocked ? (attemptCountByLesson.get(lessonId) || 0) : 0,
+      isBookmarked: !isLocked && personalData?.isBookmarked === true,
+      personalNote: !isLocked ? personalData?.note || '' : '',
       isLocked,
       status: completedLessonIds.has(lessonId)
         ? 'completed'
@@ -127,31 +219,44 @@ const isLessonUnlocked = async (lesson, enrollment) => {
   if (lesson.module && !(await CourseModule.exists({ _id: lesson.module, course: courseId, isPublished: true }))) {
     return false;
   }
-  const lessons = await Lesson.find({ course: courseId, isPublished: true })
-    .sort({ order: 1, _id: 1 })
-    .select('_id module')
-    .lean();
+  const lessons = await getOrderedPublishedLessons(courseId);
   const lessonIndex = lessons.findIndex((item) => String(item._id) === String(lesson._id));
 
   if (lessonIndex < 0 || lessonIndex === 0) {
     return lessonIndex === 0;
   }
 
-  const previousLessonId = lessons[lessonIndex - 1]._id;
-  const previousLesson = lessons[lessonIndex - 1];
-  if (previousLesson.module && !(await CourseModule.exists({
-    _id: previousLesson.module,
-    course: courseId,
-    isPublished: true,
-  }))) {
-    return false;
-  }
-  const completedLessonIds = new Set(enrollment.completedLessons.map(String));
-  if (completedLessonIds.has(String(previousLessonId))) {
-    return true;
-  }
+  const publishedModules = await CourseModule.find({ course: courseId, isPublished: true }).select('_id').lean();
+  const publishedModuleIds = new Set(publishedModules.map((module) => String(module._id)));
+  const requiredPreviousLessons = lessons.slice(0, lessonIndex).filter((previousLesson) => (
+    previousLesson.isRequired !== false
+    && (!previousLesson.module || publishedModuleIds.has(String(previousLesson.module)))
+  ));
+  if (!requiredPreviousLessons.length) return true;
 
-  return false;
+  const requiredPreviousLessonIds = requiredPreviousLessons.map((previousLesson) => previousLesson._id);
+  const quizLessons = await Quiz.find({ lesson: { $in: requiredPreviousLessonIds } }).select('lesson').lean();
+  const requiredQuizLessonIds = new Set(quizLessons.map((quiz) => String(quiz.lesson)));
+  const passedQuizLessonIds = new Set((await QuizAttempt.distinct('lesson', {
+    student: enrollment.student,
+    lesson: { $in: Array.from(requiredQuizLessonIds) },
+    passed: true,
+  })).map(String));
+  const completedLessonIds = new Set(enrollment.completedLessons.map(String));
+  return requiredPreviousLessons.every((previousLesson) => {
+    const previousLessonId = String(previousLesson._id);
+    return requiredQuizLessonIds.has(previousLessonId)
+      ? passedQuizLessonIds.has(previousLessonId)
+      : completedLessonIds.has(previousLessonId);
+  });
 };
 
-module.exports = { buildStudentLessonView, isLessonUnlocked };
+module.exports = {
+  buildStudentLessonView,
+  calculateRequiredLessonProgress,
+  getOrderedPublishedLessons,
+  getRequiredPublishedLessons,
+  getStudentVisiblePublishedLessons,
+  isLessonUnlocked,
+  refreshActiveEnrollmentProgress,
+};

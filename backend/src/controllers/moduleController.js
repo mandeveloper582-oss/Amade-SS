@@ -4,6 +4,7 @@ const CourseModule = require('../models/CourseModule');
 const Lesson = require('../models/Lesson');
 const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess, sendError } = require('../utils/apiResponse');
+const { refreshActiveEnrollmentProgress } = require('../utils/lessonAccess');
 
 const getCourseModules = asyncHandler(async (req, res) => {
   const { courseId } = req.params;
@@ -79,6 +80,8 @@ const updateCourseModule = asyncHandler(async (req, res) => {
     }
     module.order = order;
   }
+  const publicationChanged = req.body.isPublished !== undefined
+    && req.body.isPublished !== module.isPublished;
   if (req.body.isPublished !== undefined) {
     if (typeof req.body.isPublished !== 'boolean') {
       return sendError(res, 'Module publication status must be a boolean.', 400);
@@ -87,6 +90,9 @@ const updateCourseModule = asyncHandler(async (req, res) => {
   }
 
   await module.save();
+  if (publicationChanged) {
+    await refreshActiveEnrollmentProgress(module.course);
+  }
   return sendSuccess(res, 'Course module updated successfully.', module);
 });
 

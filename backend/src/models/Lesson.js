@@ -41,6 +41,10 @@ const lessonSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    commonMistakes: {
+      type: String,
+      default: '',
+    },
     expectedOutput: {
       type: String,
       default: '',
@@ -60,6 +64,15 @@ const lessonSchema = new mongoose.Schema(
       default: '',
     },
     codeExamples: {
+      type: String,
+      default: '',
+    },
+    codeLanguage: {
+      type: String,
+      enum: ['javascript', 'typescript', 'python', 'html', 'css', 'json', 'bash', 'text'],
+      default: 'javascript',
+    },
+    codeLineExplanations: {
       type: String,
       default: '',
     },
@@ -104,6 +117,10 @@ const lessonSchema = new mongoose.Schema(
       default: 1,
     },
     isPublished: {
+      type: Boolean,
+      default: true,
+    },
+    isRequired: {
       type: Boolean,
       default: true,
     },

@@ -15,6 +15,9 @@ function StudentProfile() {
   const [passwordError, setPasswordError] = useState("");
   const [passwordSuccess, setPasswordSuccess] = useState("");
   const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const [certificateRequests, setCertificateRequests] = useState([]);
+  const [certificateError, setCertificateError] = useState("");
+  const [isLoadingCertificates, setIsLoadingCertificates] = useState(true);
 
   useEffect(() => {
     if (!user) return undefined;
@@ -35,6 +38,28 @@ function StudentProfile() {
 
     loadProfile();
     return undefined;
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return undefined;
+    let active = true;
+
+    api.get("/students/certificates")
+      .then((response) => {
+        if (active) setCertificateRequests(response.data.data || []);
+      })
+      .catch((requestError) => {
+        if (active) {
+          setCertificateError(requestError.response?.data?.message || "Certificate requests could not be loaded.");
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoadingCertificates(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [user]);
 
   if (isAuthLoading) {
@@ -163,6 +188,42 @@ function StudentProfile() {
               {isSaving ? "Saving changes..." : "Save profile"}
             </button>
           </form>
+        </section>
+
+        <section className="mt-6 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <h2 className="text-xl font-black">Certificate requests</h2>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Review the status of your course certificate requests.</p>
+          {certificateError && <p role="alert" className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-200">{certificateError}</p>}
+          {isLoadingCertificates ? (
+            <p role="status" className="mt-4 text-sm text-slate-500">Loading certificate requests...</p>
+          ) : certificateRequests.length ? (
+            <ul className="mt-4 space-y-3">
+              {certificateRequests.map((request) => (
+                <li key={request._id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 p-4 dark:border-slate-700">
+                  <div>
+                    <p className="font-bold">{request.course?.title || "Course unavailable"}</p>
+                    <p className="mt-1 text-sm capitalize text-slate-600 dark:text-slate-300">
+                      {request.status}
+                      {request.requestedAt ? ` · Requested ${new Date(request.requestedAt).toLocaleDateString()}` : ""}
+                    </p>
+                    {request.status === "rejected" && request.rejectionReason && (
+                      <p className="mt-2 text-sm text-red-700 dark:text-red-300">Reason: {request.rejectionReason}</p>
+                    )}
+                  </div>
+                  {request.course?._id && (
+                    <Link
+                      to={`/student/courses/${request.course._id}/certificate`}
+                      className="rounded-xl border border-green-600 px-4 py-2 text-sm font-bold text-green-800 dark:text-green-300"
+                    >
+                      {request.status === "approved" ? "View certificate" : "View request"}
+                    </Link>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-4 text-sm text-slate-500">You have no certificate requests yet.</p>
+          )}
         </section>
 
         <section className="mt-6 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">

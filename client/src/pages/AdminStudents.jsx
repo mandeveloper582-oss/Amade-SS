@@ -200,11 +200,24 @@ function AdminStudents() {
                 {selectedStudent.enrollments.map((enrollment) => (
                   <li key={enrollment._id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
                     <span className="font-semibold">{enrollment.course?.title || "Course unavailable"}<span className="mt-1 block text-xs font-normal text-slate-500">{enrollment.course?.status || "Course record missing"}</span></span>
-                    <span className="text-slate-600 dark:text-slate-300">{enrollment.status} · {enrollment.progress}%</span>
+                    <span className="text-slate-600 dark:text-slate-300">{enrollment.status} · {enrollment.progress}% · {enrollment.completedLessonCount ?? 0}/{enrollment.requiredLessonCount ?? 0} required lessons</span>
                   </li>
                 ))}
               </ul>
             ) : <p className="mt-3 rounded-xl bg-slate-50 px-4 py-5 text-sm text-slate-500 dark:bg-slate-950">This student has no enrollments.</p>}
+            <h3 className="mt-6 font-bold">Recent quiz attempts ({selectedStudent.quizAttempts?.length || 0})</h3>
+            {selectedStudent.quizAttempts?.length ? (
+              <ul className="mt-3 divide-y divide-slate-100 rounded-xl border border-slate-100 dark:divide-slate-800 dark:border-slate-800">
+                {selectedStudent.quizAttempts.slice(0, 10).map((attempt) => (
+                  <li key={attempt._id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+                    <span className="font-semibold">{attempt.lesson?.title || "Lesson"}<span className="mt-1 block text-xs font-normal text-slate-500">{attempt.course?.title || "Course"}</span></span>
+                    <span className={attempt.passed ? "font-bold text-green-700 dark:text-green-300" : "font-bold text-red-700 dark:text-red-300"}>
+                      {attempt.score}% · {attempt.passed ? "Passed" : "Not passed"} · {new Date(attempt.createdAt).toLocaleDateString()}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="mt-3 rounded-xl bg-slate-50 px-4 py-5 text-sm text-slate-500 dark:bg-slate-950">This student has no quiz attempts.</p>}
           </section>
         )}
       </main>

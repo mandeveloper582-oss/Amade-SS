@@ -15,6 +15,8 @@ function AdminEnrollments() {
   const [error, setError] = useState("");
   const [updatingId, setUpdatingId] = useState("");
   const [selectedEnrollment, setSelectedEnrollment] = useState(null);
+  const [reminderMessage, setReminderMessage] = useState("");
+  const [sendingReminderId, setSendingReminderId] = useState("");
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -79,6 +81,26 @@ function AdminEnrollments() {
   const changeFilter = (nextStatus) => {
     setPage(1);
     setStatus(nextStatus);
+  };
+
+  const sendReminder = async (enrollmentId) => {
+    if (!reminderMessage.trim()) {
+      setError("Enter a learning reminder message.");
+      return;
+    }
+    setSendingReminderId(enrollmentId);
+    setError("");
+    try {
+      await api.post("/notifications/learning-reminder", {
+        enrollmentId,
+        message: reminderMessage.trim(),
+      });
+      setReminderMessage("");
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || "Learning reminder could not be sent.");
+    } finally {
+      setSendingReminderId("");
+    }
   };
 
   return (
@@ -189,6 +211,28 @@ function AdminEnrollments() {
               <p className="rounded-xl bg-slate-50 p-4 dark:bg-slate-950"><span className="block text-xs text-slate-500">Progress</span><span className="mt-1 block font-bold">{selectedEnrollment.progress}% · {selectedEnrollment.completedLessons?.length || 0} completed lessons</span></p>
               <p className="rounded-xl bg-slate-50 p-4 dark:bg-slate-950"><span className="block text-xs text-slate-500">Completed</span><span className="mt-1 block font-bold">{selectedEnrollment.completedAt ? new Date(selectedEnrollment.completedAt).toLocaleDateString() : "Not completed"}</span></p>
             </div>
+            {selectedEnrollment.status !== "cancelled" && (
+              <div className="mt-5 grid gap-3 md:grid-cols-[1fr_auto]">
+                <label className="sr-only" htmlFor="learning-reminder">Learning reminder message</label>
+                <input
+                  id="learning-reminder"
+                  type="text"
+                  maxLength={1000}
+                  value={reminderMessage}
+                  onChange={(event) => setReminderMessage(event.target.value)}
+                  placeholder="Send a learning reminder to this student"
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+                />
+                <button
+                  type="button"
+                  disabled={sendingReminderId === selectedEnrollment._id}
+                  onClick={() => sendReminder(selectedEnrollment._id)}
+                  className="rounded-xl bg-slate-950 px-4 py-2 text-sm font-bold text-white disabled:opacity-50 dark:bg-green-500 dark:text-slate-950"
+                >
+                  {sendingReminderId === selectedEnrollment._id ? "Sending..." : "Send reminder"}
+                </button>
+              </div>
+            )}
           </section>
         )}
       </main>

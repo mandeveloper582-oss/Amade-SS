@@ -102,23 +102,81 @@ function AdminCertificateRequests() {
                 <div className="flex flex-wrap justify-between gap-4">
                   <div>
                     <h2 className="text-lg font-bold">{request.student?.name || "Student"}</h2>
-                    <p className="text-sm text-slate-500">{request.student?.email} · {request.course?.title || "Course"}</p>
+                    <p className="text-sm text-slate-500">
+                      {request.student?.email}
+                      {request.student?.phone ? ` · ${request.student.phone}` : ""}
+                      {` · ${request.course?.title || "Course"}`}
+                    </p>
+                    {request.course && (
+                      <>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {request.course.category || "General"} · {request.course.level || "Level not set"} · {request.course.slug}
+                        </p>
+                        {request.course.description && <p className="mt-1 max-w-2xl text-sm text-slate-600 dark:text-slate-300">{request.course.description}</p>}
+                      </>
+                    )}
                     <p className="mt-1 text-xs text-slate-500">Requested {new Date(request.requestedAt).toLocaleString()} · Status: {request.status}</p>
                   </div>
                   {request.certificate && <p className="text-sm font-bold">{request.certificate.certificateNumber}</p>}
                 </div>
 
+                {request.review ? (
+                  <section className="mt-4 rounded-xl bg-slate-50 p-4 dark:bg-slate-950/60">
+                    <div className="flex flex-wrap justify-between gap-2 text-sm">
+                      <p className="font-bold">Verified progress: {request.review.completedRequiredLessons} / {request.review.requiredLessonCount} required lessons</p>
+                      <p className="font-bold">{request.review.progress}% · {request.review.enrollmentStatus}</p>
+                    </div>
+                    <p className={`mt-2 text-sm font-semibold ${request.review.eligible ? "text-green-700 dark:text-green-300" : "text-amber-700 dark:text-amber-300"}`}>
+                      {request.review.eligible ? "Completion verified" : "Completion requirements are not yet met"}
+                    </p>
+                    <ul className="mt-3 space-y-3">
+                      {request.review.requiredLessons.map((lesson) => (
+                        <li key={lesson._id} className="border-t border-slate-200 pt-3 text-sm dark:border-slate-800">
+                          <p className="font-semibold">{lesson.title}{lesson.moduleTitle ? ` · ${lesson.moduleTitle}` : ""}</p>
+                          <p className="mt-1 text-slate-600 dark:text-slate-300">
+                            Lesson {lesson.completed ? "completed" : "incomplete"}
+                            {lesson.quizRequired ? ` · Quiz ${lesson.quizPassed ? "passed" : "not passed"}` : " · No required quiz"}
+                          </p>
+                          {lesson.quizAttempts.map((attempt, index) => (
+                            <p key={`${lesson._id}-${attempt.createdAt}-${index}`} className="mt-1 text-xs text-slate-500">
+                              Attempt: {attempt.score}% ({attempt.points}/{attempt.maxScore}) · {attempt.passed ? "Passed" : "Not passed"} · {new Date(attempt.createdAt).toLocaleString()}
+                            </p>
+                          ))}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ) : (
+                  <p className="mt-4 text-sm text-red-700 dark:text-red-300">Enrollment data is unavailable for progress review.</p>
+                )}
+
                 {request.status === "pending" && (
                   <div className="mt-4 grid gap-3 md:grid-cols-[1fr_auto_auto]">
                     <textarea
                       rows={2}
+                      required
                       value={reasonByRequest[request._id] || ""}
                       onChange={(event) => setReasonByRequest((current) => ({ ...current, [request._id]: event.target.value }))}
-                      placeholder="Optional rejection reason"
+                      maxLength={1000}
+                      placeholder="Required rejection reason"
                       className="rounded-xl border border-slate-300 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
                     />
-                    <button type="button" disabled={busyId === request._id} onClick={() => approve(request._id)} className="rounded-xl bg-green-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">Approve</button>
-                    <button type="button" disabled={busyId === request._id} onClick={() => reject(request._id)} className="rounded-xl border border-red-300 px-4 py-2 text-sm font-bold text-red-700 disabled:opacity-50 dark:border-red-900 dark:text-red-300">Reject</button>
+                    <button
+                      type="button"
+                      disabled={busyId === request._id || !request.review?.eligible}
+                      onClick={() => approve(request._id)}
+                      className="rounded-xl bg-green-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === request._id || !String(reasonByRequest[request._id] || "").trim()}
+                      onClick={() => reject(request._id)}
+                      className="rounded-xl border border-red-300 px-4 py-2 text-sm font-bold text-red-700 disabled:opacity-50 dark:border-red-900 dark:text-red-300"
+                    >
+                      Reject
+                    </button>
                   </div>
                 )}
               </article>

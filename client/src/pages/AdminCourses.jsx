@@ -19,6 +19,7 @@ const emptyCourse = {
   prerequisites: "",
   price: "0",
   isPublished: false,
+  isCurriculumPublic: false,
 };
 
 function AdminCourses() {
@@ -32,6 +33,7 @@ function AdminCourses() {
   const [error, setError] = useState("");
   const [form, setForm] = useState(null);
   const [editingCourse, setEditingCourse] = useState(null);
+  const [showCoursePreview, setShowCoursePreview] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingThumbnail, setIsUploadingThumbnail] = useState(false);
   const [formError, setFormError] = useState("");
@@ -84,11 +86,13 @@ function AdminCourses() {
   const startCreate = () => {
     setEditingCourse(null);
     setForm(emptyCourse);
+    setShowCoursePreview(false);
     setFormError("");
   };
 
   const startEdit = (course) => {
     setEditingCourse(course);
+    setShowCoursePreview(false);
     setForm({
       title: course.title || "",
       description: course.description || "",
@@ -102,6 +106,7 @@ function AdminCourses() {
       prerequisites: (course.prerequisites || []).join("\n"),
       price: String(course.price ?? 0),
       isPublished: Boolean(course.isPublished),
+      isCurriculumPublic: Boolean(course.isCurriculumPublic),
     });
     setFormError("");
   };
@@ -109,6 +114,7 @@ function AdminCourses() {
   const closeForm = () => {
     setEditingCourse(null);
     setForm(null);
+    setShowCoursePreview(false);
     setFormError("");
   };
 
@@ -125,6 +131,25 @@ function AdminCourses() {
       prerequisites: form.prerequisites.split("\n").map((prerequisite) => prerequisite.trim()).filter(Boolean),
       isPublished: form.status === "published" && form.isPublished,
     };
+    if (payload.isPublished) {
+      const missingField = [
+        ["title", payload.title],
+        ["description", payload.description],
+        ["category", payload.category],
+        ["level", payload.level],
+        ["duration", payload.duration],
+      ].find(([, value]) => !String(value || "").trim());
+      if (missingField) {
+        setFormError(`Add a course ${missingField[0]} before publishing.`);
+        setIsSaving(false);
+        return;
+      }
+      if (!payload.learningObjectives.length) {
+        setFormError("Add at least one learning objective before publishing.");
+        setIsSaving(false);
+        return;
+      }
+    }
 
     try {
       if (editingCourse) {
@@ -211,8 +236,33 @@ function AdminCourses() {
                 <p className="text-xs font-bold uppercase tracking-wider text-green-700 dark:text-green-400">{editingCourse ? "Update course" : "New course"}</p>
                 <h2 className="mt-1 text-xl font-extrabold">{editingCourse ? editingCourse.title : "Course details"}</h2>
               </div>
-              <button type="button" onClick={closeForm} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold dark:border-slate-700">Close</button>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setShowCoursePreview((visible) => !visible)} className="rounded-lg border border-green-600 px-3 py-2 text-sm font-semibold text-green-800 dark:text-green-300">{showCoursePreview ? "Hide preview" : "Preview course"}</button>
+                <button type="button" onClick={closeForm} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold dark:border-slate-700">Close</button>
+              </div>
             </div>
+
+            {showCoursePreview && (
+              <article aria-label="Course preview" className="mt-5 overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-700">
+                {form.thumbnail && <img src={resolveMediaUrl(form.thumbnail)} alt="" className="h-48 w-full object-cover" />}
+                <div className="p-5">
+                  <p className="text-xs font-bold uppercase tracking-wider text-green-700 dark:text-green-400">{form.category || "Course category"}</p>
+                  <h3 className="mt-2 text-2xl font-black">{form.title || "Course title preview"}</h3>
+                  <p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-slate-600 dark:text-slate-300">{form.description || "Course description preview."}</p>
+                  <p className="mt-3 text-sm text-slate-500">{form.level || "Level"} · {form.duration || "Duration"} · {form.price ? `$${form.price}` : "Free"}</p>
+                  {form.technologies.trim() && <p className="mt-2 text-sm text-slate-500">Technologies: {form.technologies}</p>}
+                  {form.learningObjectives.split("\n").some((objective) => objective.trim()) && (
+                    <div className="mt-4">
+                      <h4 className="font-bold">Learning objectives</h4>
+                      <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-600 dark:text-slate-300">
+                        {form.learningObjectives.split("\n").filter((objective) => objective.trim()).map((objective, index) => <li key={`preview-objective-${index}`}>{objective}</li>)}
+                      </ul>
+                    </div>
+                  )}
+                  <p className="mt-4 text-xs font-semibold text-amber-700 dark:text-amber-300">Preview only — not public until the course passes publishing validation.</p>
+                </div>
+              </article>
+            )}
 
             <form onSubmit={handleSubmit} className="mt-5 grid gap-4 sm:grid-cols-2">
               <label className="block text-sm font-semibold sm:col-span-1">Title
@@ -263,6 +313,10 @@ function AdminCourses() {
               <label className="flex items-center gap-2 text-sm font-semibold sm:col-span-2">
                 <input type="checkbox" checked={form.isPublished} disabled={form.status !== "published"} onChange={(event) => setForm({ ...form, isPublished: event.target.checked })} className="size-4 accent-green-600" />
                 Publicly visible on the Academy
+              </label>
+              <label className="flex items-start gap-2 text-sm font-semibold sm:col-span-2">
+                <input type="checkbox" checked={form.isCurriculumPublic} onChange={(event) => setForm({ ...form, isCurriculumPublic: event.target.checked })} className="mt-0.5 size-4 accent-green-600" />
+                <span>Show the curriculum outline publicly<span className="mt-1 block font-normal text-slate-500">Only published module and lesson titles, descriptions, and study times are shown. Lesson materials remain private.</span></span>
               </label>
               <div className="flex flex-wrap gap-3 sm:col-span-2">
                 <button type="submit" disabled={isSaving || isUploadingThumbnail} className="rounded-xl bg-slate-950 px-5 py-2.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-60 dark:bg-green-500 dark:text-slate-950">{isSaving ? "Saving..." : editingCourse ? "Save changes" : "Create course"}</button>

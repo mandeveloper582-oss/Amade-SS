@@ -32,13 +32,13 @@ const quizAttemptSchema = new mongoose.Schema(
       type: Number,
       default: 0,
       min: 0,
-      max: 5,
+      max: 50,
     },
     maxScore: {
       type: Number,
       default: 5,
       min: 1,
-      max: 5,
+      max: 50,
     },
     passed: {
       type: Boolean,

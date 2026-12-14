@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.log
+backend/uploads/
+backend/private-pdfs/
+mongodb-binaries/
+/data/db/
+/backend/data/db/
+/mongodb-data/
+/backend/mongodb-data/
+/mongod.lock
+/WiredTiger*
+/journal/

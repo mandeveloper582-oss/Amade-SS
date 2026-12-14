@@ -6,7 +6,15 @@ const Enrollment = require('../models/Enrollment');
 const Course = require('../models/Course');
 const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess, sendError } = require('../utils/apiResponse');
-const { isLessonUnlocked } = require('../utils/lessonAccess');
+const recordLearningActivity = require('../utils/recordLearningActivity');
+const createNotification = require('../utils/createNotification');
+const {
+  calculateRequiredLessonProgress,
+  getOrderedPublishedLessons,
+  getRequiredPublishedLessons,
+  getStudentVisiblePublishedLessons,
+  isLessonUnlocked,
+} = require('../utils/lessonAccess');
 
 const ensureLessonAccess = async (studentId, lessonId) => {
   const lesson = await Lesson.findById(lessonId).select('course module isPublished');
@@ -55,25 +63,33 @@ const normalizeQuestion = (question) => {
     throw new Error('Every quiz question must include a prompt.');
   }
 
+  const type = question?.type || 'multiple_choice';
+  if (!['multiple_choice', 'true_false'].includes(type)) {
+    throw new Error('Quiz questions must use multiple choice or true/false format.');
+  }
+
   const safeOptions = Array.isArray(question?.options)
-    ? question.options.map((option) => String(option).trim()).filter(Boolean)
+    ? question.options.map((option) => (typeof option === 'string' ? option.trim() : ''))
     : [];
-
-  if (safeOptions.length !== 4) {
-    throw new Error('Every question must include exactly four answer options.');
+  if (
+    safeOptions.length < 2
+    || safeOptions.length > 8
+    || safeOptions.some((option) => !option)
+    || (type === 'true_false' && safeOptions.length !== 2)
+  ) {
+    throw new Error(type === 'true_false'
+      ? 'True/false questions must include exactly two non-empty answer options.'
+      : 'Multiple-choice questions must include between two and eight non-empty answer options.');
   }
 
-  if (question?.correctOptionIndex === undefined || question?.correctOptionIndex === null) {
-    throw new Error('Each question must identify one of its answer options as correct.');
-  }
-  const correctIndex = Number(question.correctOptionIndex);
+  const correctIndex = question?.correctOptionIndex;
   if (!Number.isInteger(correctIndex) || correctIndex < 0 || correctIndex >= safeOptions.length) {
     throw new Error('Each question must identify one of its answer options as correct.');
   }
 
   return {
     prompt,
-    type: question?.type === 'true_false' ? 'true_false' : 'multiple_choice',
+    type,
     options: safeOptions,
     correctOptionIndex: correctIndex,
   };
@@ -119,20 +135,33 @@ const createOrUpdateQuiz = asyncHandler(async (req, res) => {
   } catch (error) {
     return sendError(res, error.message, 400);
   }
-  if (questions.length !== 5) {
-    return sendError(res, 'Each lesson quiz must include exactly five questions.', 400);
+  if (questions.length < 1 || questions.length > 50) {
+    return sendError(res, 'A quiz must include between one and fifty questions.', 400);
   }
 
+  const existingQuiz = await Quiz.findOne({ lesson: lessonId }).select('maxAttempts').lean();
+  const passScoreInput = req.body.passScore ?? 80;
+  const maxAttemptsInput = req.body.maxAttempts ?? existingQuiz?.maxAttempts ?? 0;
+  if (
+    (typeof passScoreInput === 'string' && !passScoreInput.trim())
+    || (typeof maxAttemptsInput === 'string' && !maxAttemptsInput.trim())
+  ) {
+    return sendError(res, 'Quiz pass score and maximum attempts must be valid numbers.', 400);
+  }
   const payload = {
     lesson: lessonId,
     title: String(req.body.title || 'Lesson quiz').trim() || 'Lesson quiz',
     instructions: String(req.body.instructions || '').trim(),
-    passScore: Number(req.body.passScore ?? 80),
+    passScore: Number(passScoreInput),
+    maxAttempts: Number(maxAttemptsInput),
     questions,
   };
 
-  if (payload.passScore < 0 || payload.passScore > 100) {
+  if (!Number.isInteger(payload.passScore) || payload.passScore < 0 || payload.passScore > 100) {
     return sendError(res, 'Quiz pass score must be between 0 and 100.', 400);
+  }
+  if (!Number.isInteger(payload.maxAttempts) || payload.maxAttempts < 0 || payload.maxAttempts > 100) {
+    return sendError(res, 'Maximum quiz attempts must be a whole number from 0 to 100.', 400);
   }
 
   const quiz = await Quiz.findOneAndUpdate(
@@ -155,9 +184,17 @@ const submitQuizAttempt = asyncHandler(async (req, res) => {
     return sendError(res, access.error, access.statusCode);
   }
   const { lesson, enrollment } = access;
+  const wasCompleted = enrollment.status === 'completed';
   const quiz = await Quiz.findOne({ lesson: lessonId });
   if (!quiz) {
     return sendError(res, 'No quiz is available for this lesson.', 404);
+  }
+  const attemptsUsed = await QuizAttempt.countDocuments({
+    quiz: quiz._id,
+    student: req.user._id,
+  });
+  if (quiz.maxAttempts > 0 && attemptsUsed >= quiz.maxAttempts) {
+    return sendError(res, 'You have used all attempts available for this quiz.', 429);
   }
 
   const answerEntries = Array.isArray(req.body.answers) ? req.body.answers : [];
@@ -216,16 +253,20 @@ const submitQuizAttempt = asyncHandler(async (req, res) => {
     const completed = new Set(enrollment.completedLessons.map((id) => id.toString()));
     completed.add(lessonId);
     enrollment.completedLessons = Array.from(completed);
-    const publishedLessons = await Lesson.find({ course: lesson.course, isPublished: true }).select('_id').lean();
-    const publishedLessonIds = new Set(publishedLessons.map(({ _id }) => _id.toString()));
-    const completedPublishedLessons = enrollment.completedLessons.filter((completedLessonId) => publishedLessonIds.has(completedLessonId.toString()));
-    enrollment.progress = publishedLessons.length > 0
-      ? Math.min(100, Math.round((completedPublishedLessons.length / publishedLessons.length) * 100))
-      : 0;
+    const [visibleLessons, requiredLessons] = await Promise.all([
+      getStudentVisiblePublishedLessons(lesson.course),
+      getRequiredPublishedLessons(lesson.course),
+    ]);
+    const requiredLessonIds = new Set(requiredLessons.map(({ _id }) => String(_id)));
+    enrollment.progress = calculateRequiredLessonProgress(
+      visibleLessons,
+      requiredLessons,
+      enrollment.completedLessons,
+    ).progress;
 
-    if (enrollment.progress >= 100) {
+    if (visibleLessons.length && enrollment.progress >= 100) {
       const courseQuizLessonIds = (await Quiz.find({
-        lesson: { $in: Array.from(publishedLessonIds) },
+        lesson: { $in: Array.from(requiredLessonIds) },
       }).select('lesson').lean()).map(({ lesson }) => lesson);
       let allQuizzesPassed = true;
       if (courseQuizLessonIds.length) {
@@ -242,9 +283,41 @@ const submitQuizAttempt = asyncHandler(async (req, res) => {
     } else {
       enrollment.status = 'active';
     }
-    enrollment.completedAt = enrollment.status === 'completed' ? new Date() : null;
-    await enrollment.save();
+    enrollment.completedAt = enrollment.status === 'completed'
+      ? enrollment.completedAt || new Date()
+      : null;
   }
+
+  const completedLessonIds = new Set(enrollment.completedLessons.map(String));
+  let nextLesson = null;
+  if (passed) {
+    const publishedLessons = await getOrderedPublishedLessons(lesson.course);
+    for (const candidate of publishedLessons) {
+      if (completedLessonIds.has(String(candidate._id))) continue;
+      if (await isLessonUnlocked(candidate, enrollment)) {
+        nextLesson = candidate;
+        break;
+      }
+    }
+  }
+  const currentLesson = nextLesson || lesson;
+  enrollment.currentLesson = currentLesson._id;
+  enrollment.currentModule = currentLesson.module || null;
+  enrollment.lastActivityAt = new Date();
+  await enrollment.save();
+  await recordLearningActivity(enrollment, 'quiz_submitted', lesson._id);
+  if (!wasCompleted && enrollment.status === 'completed') {
+    await recordLearningActivity(enrollment, 'course_completed', lesson._id);
+  }
+  await createNotification({
+    recipient: req.user._id,
+    type: 'quiz_result',
+    title: passed ? 'Quiz passed' : 'Quiz result',
+    message: passed
+      ? `You passed "${lesson.title}" with ${percentage}%.`
+      : `You scored ${percentage}% on "${lesson.title}". Review and try again.`,
+    link: `/academy/${lesson.course?._id || lesson.course}?lesson=${lesson._id}`,
+  });
 
   return sendSuccess(res, passed ? 'Quiz passed! Lesson unlocked.' : 'Quiz submitted. Review your results and try again.', {
     attempt,
@@ -253,6 +326,10 @@ const submitQuizAttempt = asyncHandler(async (req, res) => {
     points: correctCount,
     maxScore: quiz.questions.length,
     passScore: quiz.passScore,
+    attemptsUsed: attemptsUsed + 1,
+    attemptsRemaining: quiz.maxAttempts > 0
+      ? Math.max(0, quiz.maxAttempts - attemptsUsed - 1)
+      : null,
   });
 });
 

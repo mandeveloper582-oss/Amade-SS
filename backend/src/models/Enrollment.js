@@ -24,6 +24,20 @@ const enrollmentSchema = new mongoose.Schema(
       max: 100,
     },
     completedLessons: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Lesson' }],
+    currentModule: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'CourseModule',
+      default: null,
+    },
+    currentLesson: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Lesson',
+      default: null,
+    },
+    lastActivityAt: {
+      type: Date,
+      default: null,
+    },
     enrolledAt: {
       type: Date,
       default: Date.now,

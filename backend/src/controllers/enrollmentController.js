@@ -7,15 +7,25 @@ const QuizAttempt = require('../models/QuizAttempt');
 const User = require('../models/User');
 const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess, sendError } = require('../utils/apiResponse');
+const recordLearningActivity = require('../utils/recordLearningActivity');
+const createNotification = require('../utils/createNotification');
+const {
+  buildStudentLessonView,
+  calculateRequiredLessonProgress,
+  getOrderedPublishedLessons,
+  getRequiredPublishedLessons,
+  getStudentVisiblePublishedLessons,
+  isLessonUnlocked,
+} = require('../utils/lessonAccess');
 
 const verifyEnrollmentCompletion = async (enrollment) => {
   const courseId = enrollment.course?._id || enrollment.course;
-  const lessons = await Lesson.find({
-    course: courseId,
-    isPublished: true,
-  }).select('_id').lean();
+  const [visibleLessons, lessons] = await Promise.all([
+    getStudentVisiblePublishedLessons(courseId),
+    getRequiredPublishedLessons(courseId),
+  ]);
 
-  if (!lessons.length) return { valid: false, progress: 0 };
+  if (!visibleLessons.length) return { valid: false, progress: 0 };
 
   const completedLessonIds = new Set(enrollment.completedLessons.map(String));
   if (lessons.some(({ _id }) => !completedLessonIds.has(String(_id)))) {
@@ -105,9 +115,27 @@ const getAdminEnrollments = asyncHandler(async (req, res) => {
       .lean(),
     Enrollment.countDocuments(filter),
   ]);
+  const enrollmentAnalytics = await Promise.all(enrollments.map(async (enrollment) => {
+    if (!enrollment.course?._id) return { ...enrollment, progress: 0 };
+    const [visibleLessons, requiredLessons] = await Promise.all([
+      getStudentVisiblePublishedLessons(enrollment.course._id),
+      getRequiredPublishedLessons(enrollment.course._id),
+    ]);
+    const progress = calculateRequiredLessonProgress(
+      visibleLessons,
+      requiredLessons,
+      enrollment.completedLessons,
+    );
+    return {
+      ...enrollment,
+      progress: progress.progress,
+      completedLessonCount: progress.completedLessonCount,
+      requiredLessonCount: progress.requiredLessonCount,
+    };
+  }));
 
   return sendSuccess(res, 'Enrollments fetched successfully.', {
-    data: enrollments,
+    data: enrollmentAnalytics,
     pagination: { page, limit, total, pages: Math.ceil(total / limit) },
   });
 });
@@ -119,12 +147,50 @@ const getMyCourses = asyncHandler(async (req, res) => {
   })
     .populate({
       path: 'course',
-      select: 'title slug description thumbnail status isPublished duration level price instructor',
+      select: 'title slug description thumbnail status isPublished duration level price category instructor',
       populate: { path: 'instructor', select: 'name' },
     })
+    .populate('currentLesson', 'title module')
+    .populate('currentModule', 'title order')
     .sort({ createdAt: -1 });
 
-  return sendSuccess(res, 'My enrolled courses fetched successfully.', enrollments);
+  const courses = await Promise.all(enrollments.map(async (enrollment) => {
+    const courseId = enrollment.course?._id;
+    const lessons = courseId ? await getOrderedPublishedLessons(courseId) : [];
+    const visibleLessons = courseId ? await getStudentVisiblePublishedLessons(courseId) : [];
+    const requiredLessons = courseId ? await getRequiredPublishedLessons(courseId) : [];
+    const lessonViews = await buildStudentLessonView(lessons, enrollment, req.user._id);
+    const progressSummary = calculateRequiredLessonProgress(
+      visibleLessons,
+      requiredLessons,
+      enrollment.completedLessons,
+    );
+    const completedLessonIds = new Set(enrollment.completedLessons.map(String));
+    const savedLessonId = String(enrollment.currentLesson?._id || enrollment.currentLesson || '');
+    const currentLesson = lessonViews.find((lesson) => (
+      String(lesson._id) === savedLessonId && !lesson.isLocked
+    )) || lessonViews.find((lesson) => (
+      !lesson.isLocked && !completedLessonIds.has(String(lesson._id))
+    )) || [...lessonViews].reverse().find((lesson) => !lesson.isLocked) || null;
+
+    return {
+      ...enrollment.toObject(),
+      currentLesson: currentLesson
+        ? { _id: currentLesson._id, title: currentLesson.title }
+        : null,
+      currentModule: currentLesson?.module
+        ? {
+            _id: currentLesson.module,
+            title: currentLesson.moduleTitle,
+            order: currentLesson.moduleOrder,
+          }
+        : null,
+      ...progressSummary,
+      lastActivityAt: enrollment.lastActivityAt || null,
+    };
+  }));
+
+  return sendSuccess(res, 'My enrolled courses fetched successfully.', courses);
 });
 
 const getEnrollmentById = asyncHandler(async (req, res) => {
@@ -170,6 +236,7 @@ const enrollInCourse = asyncHandler(async (req, res) => {
       status: 'active',
       progress: 0,
       completedLessons: [],
+      lastActivityAt: new Date(),
     });
   } catch (error) {
     if (error.code === 11000) {
@@ -177,6 +244,23 @@ const enrollInCourse = asyncHandler(async (req, res) => {
     }
     throw error;
   }
+
+  const lessons = await getOrderedPublishedLessons(courseId);
+  const firstAvailableLesson = (await buildStudentLessonView(lessons, enrollment, req.user._id))
+    .find((lesson) => !lesson.isLocked);
+  if (firstAvailableLesson) {
+    enrollment.currentLesson = firstAvailableLesson._id;
+    enrollment.currentModule = firstAvailableLesson.module || null;
+    await enrollment.save();
+  }
+  await recordLearningActivity(enrollment, 'enrolled', firstAvailableLesson?._id || null);
+  await createNotification({
+    recipient: req.user._id,
+    type: 'enrollment_confirmed',
+    title: 'Enrollment confirmed',
+    message: `You are now enrolled in ${course.title}.`,
+    link: `/academy/${courseId}`,
+  });
 
   return sendSuccess(res, 'Enrollment created successfully.', enrollment, 201);
 });
@@ -252,6 +336,7 @@ const updateEnrollmentProgress = asyncHandler(async (req, res) => {
   }
 
   const { completedLessons } = req.body;
+  let startedLessonId = null;
   if (
     req.user.role === 'student'
     && Object.prototype.hasOwnProperty.call(req.body || {}, 'completedLessons')
@@ -259,24 +344,59 @@ const updateEnrollmentProgress = asyncHandler(async (req, res) => {
     return sendError(res, 'Complete lessons through the lesson learning flow.', 403);
   }
 
+  if (Object.prototype.hasOwnProperty.call(req.body || {}, 'currentLesson')) {
+    if (req.user.role !== 'student') {
+      return sendError(res, 'Only students can update their current learning position.', 403);
+    }
+    if (!mongoose.isValidObjectId(req.body.currentLesson)) {
+      return sendError(res, 'Invalid current lesson id.', 400);
+    }
+
+    const lesson = await Lesson.findOne({
+      _id: req.body.currentLesson,
+      course: enrollment.course._id,
+      isPublished: true,
+    });
+    if (!lesson) {
+      return sendError(res, 'Current lesson must be published and belong to this course.', 400);
+    }
+    if (!(await isLessonUnlocked(lesson, enrollment))) {
+      return sendError(res, 'Complete the previous lesson before continuing from this lesson.', 403);
+    }
+
+    enrollment.currentLesson = lesson._id;
+    enrollment.currentModule = lesson.module || null;
+    enrollment.lastActivityAt = new Date();
+    startedLessonId = lesson._id;
+  }
+
   if (Array.isArray(completedLessons)) {
     const uniqueLessonIds = [...new Set(completedLessons.map((id) => id.toString()))];
     if (uniqueLessonIds.some((id) => !mongoose.isValidObjectId(id))) {
       return sendError(res, 'completedLessons must contain valid lesson ids.', 400);
     }
-    const matchingLessons = await Lesson.find({
-      _id: { $in: uniqueLessonIds },
-      course: enrollment.course._id,
-      isPublished: true,
-    }).select('_id').lean();
+    const visibleLessons = await getStudentVisiblePublishedLessons(enrollment.course._id);
+    const visibleLessonIds = new Set(visibleLessons.map((lesson) => String(lesson._id)));
+    const matchingLessons = uniqueLessonIds.filter((id) => visibleLessonIds.has(id));
     if (matchingLessons.length !== uniqueLessonIds.length) {
       return sendError(res, 'All completed lessons must belong to this course and be published.', 400);
     }
     enrollment.completedLessons = uniqueLessonIds;
   }
 
-  const totalLessons = await Lesson.countDocuments({ course: enrollment.course._id, isPublished: true });
-  const completionRate = totalLessons > 0 ? (enrollment.completedLessons.length / totalLessons) * 100 : 0;
+  const [visibleLessons, requiredLessons] = await Promise.all([
+    getStudentVisiblePublishedLessons(enrollment.course._id),
+    getRequiredPublishedLessons(enrollment.course._id),
+  ]);
+  const requiredLessonIds = new Set(requiredLessons.map((lesson) => String(lesson._id)));
+  const completedRequiredCount = enrollment.completedLessons.filter((lessonId) => (
+    requiredLessonIds.has(String(lessonId))
+  )).length;
+  const completionRate = requiredLessons.length
+    ? (completedRequiredCount / requiredLessons.length) * 100
+    : visibleLessons.length
+      ? 100
+      : 0;
   enrollment.progress = Math.min(100, Math.round(completionRate));
 
   if (enrollment.progress >= 100) {
@@ -298,6 +418,9 @@ const updateEnrollmentProgress = asyncHandler(async (req, res) => {
   }
 
   await enrollment.save();
+  if (startedLessonId) {
+    await recordLearningActivity(enrollment, 'lesson_started', startedLessonId);
+  }
   return sendSuccess(res, 'Enrollment progress updated successfully.', enrollment);
 });
 

@@ -13,6 +13,10 @@ const cards = [
   { label: "Total users", key: "totalUsers", icon: Users, color: "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300" },
   { label: "Students", key: "totalStudents", icon: GraduationCap, color: "bg-violet-50 text-violet-700 dark:bg-violet-950 dark:text-violet-300" },
   { label: "Courses", key: "totalCourses", icon: BookOpen, color: "bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-300" },
+  { label: "Published courses", key: "publishedCourses", icon: BookOpen, color: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300" },
+  { label: "Draft courses", key: "draftCourses", icon: FileText, color: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300" },
+  { label: "Active learners", key: "activeLearners", icon: Activity, color: "bg-cyan-50 text-cyan-700 dark:bg-cyan-950 dark:text-cyan-300" },
+  { label: "Enrollments", key: "totalEnrollments", icon: GraduationCap, color: "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300" },
   { label: "Published lessons", key: "publishedLessons", icon: BookOpen, color: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300" },
   { label: "Learning modules", key: "publishedModules", icon: BookOpen, color: "bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300" },
   { label: "Course completion", key: "courseCompletionRate", suffix: "%", icon: GraduationCap, color: "bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-300" },
@@ -20,6 +24,9 @@ const cards = [
   { label: "Quiz pass rate", key: "quizPassRate", suffix: "%", icon: ShieldCheck, color: "bg-violet-50 text-violet-700 dark:bg-violet-950 dark:text-violet-300" },
   { label: "Average quiz score", key: "averageQuizScore", suffix: "%", icon: GraduationCap, color: "bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300" },
   { label: "Quiz attempts", key: "quizAttempts", icon: Activity, color: "bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300" },
+  { label: "Pending certificates", key: "pendingCertificateRequests", icon: Award, color: "bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300" },
+  { label: "Approved certificates", key: "approvedCertificates", icon: Award, color: "bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-300" },
+  { label: "Rejected requests", key: "rejectedCertificateRequests", icon: ShieldCheck, color: "bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300" },
   { label: "Projects", key: "totalProjects", icon: BriefcaseBusiness, color: "bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300" },
   { label: "Services", key: "totalServices", icon: Wrench, color: "bg-cyan-50 text-cyan-700 dark:bg-cyan-950 dark:text-cyan-300" },
   { label: "Blog posts", key: "totalBlogPosts", icon: FileText, color: "bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300" },
@@ -151,6 +158,20 @@ function AdminDashboard() {
             </div>
           )}
         </section>
+        <section className="mt-9 grid gap-5 xl:grid-cols-2">
+          <PerformanceList
+            title="Lesson performance"
+            empty="No published lesson activity yet."
+            rows={stats?.lessonPerformance}
+            metric={(row) => `${row.attempts || 0} quiz attempts`}
+          />
+          <PerformanceList
+            title="Quiz performance"
+            empty="No quiz attempts yet."
+            rows={stats?.quizPerformance}
+            metric={(row) => `${row.attempts || 0} attempts · ${row.averageScore || 0}% average · ${row.passed || 0} passed`}
+          />
+        </section>
         <footer className="mt-10 border-t border-slate-200 py-5 text-sm text-slate-500 dark:border-slate-800">AMADE Software Solutions · Administrator workspace</footer>
       </main>
     </div>
@@ -162,6 +183,26 @@ function ActivityList({ title, empty, rows = [], render }) {
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
       <h3 className="border-b border-slate-100 px-5 py-4 font-bold dark:border-slate-800">{title}</h3>
       {rows.length ? <ul className="divide-y divide-slate-100 dark:divide-slate-800">{rows.map((row) => <li key={row._id} className="px-5 py-4 text-sm">{render(row)}<time className="mt-1 block text-xs text-slate-400" dateTime={row.createdAt}>{new Date(row.createdAt).toLocaleDateString()}</time></li>)}</ul> : <p className="px-5 py-8 text-sm text-slate-500">{empty}</p>}
+    </section>
+  );
+}
+
+function PerformanceList({ title, empty, rows = [], metric }) {
+  return (
+    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <h3 className="border-b border-slate-100 px-5 py-4 font-bold dark:border-slate-800">{title}</h3>
+      {rows?.length ? (
+        <ol className="divide-y divide-slate-100 dark:divide-slate-800">
+          {rows.map((row) => (
+            <li key={row._id} className="flex items-center justify-between gap-4 px-5 py-4 text-sm">
+              <span className="min-w-0 font-semibold">{row.title || "Lesson"}</span>
+              <span className="shrink-0 text-xs text-slate-500">{metric(row)}</span>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="px-5 py-8 text-sm text-slate-500">{empty}</p>
+      )}
     </section>
   );
 }
