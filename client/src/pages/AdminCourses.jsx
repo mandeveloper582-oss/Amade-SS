@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
 import {
-  ArrowLeft, BookOpen, ChevronLeft, ChevronRight, LogOut, Plus, Search, ShieldCheck,
+  ArrowLeft, BookOpen, ChevronLeft, ChevronRight, LogOut, Plus, Search, ShieldCheck, Trash2,
 } from "lucide-react";
 import { useAdminAuth } from "../context/adminAuthContextValue";
 import api, { resolveMediaUrl } from "../services/api";
@@ -36,6 +36,7 @@ function AdminCourses() {
   const [showCoursePreview, setShowCoursePreview] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingThumbnail, setIsUploadingThumbnail] = useState(false);
+  const [deletingCourseId, setDeletingCourseId] = useState(null);
   const [formError, setFormError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -185,6 +186,28 @@ function AdminCourses() {
     } finally {
       setIsUploadingThumbnail(false);
       event.target.value = "";
+    }
+  };
+
+  const handleDeleteCourse = async (course) => {
+    const confirmed = window.confirm(
+      `Permanently delete "${course.title}"? Courses with modules, lessons, or enrollments must be archived instead.`,
+    );
+    if (!confirmed) return;
+
+    setDeletingCourseId(course._id);
+    setError("");
+    try {
+      await api.delete(`/courses/${course._id}`, { authTokenKey: "amade_admin_token" });
+      if (page > 1 && result?.data.length === 1) {
+        setPage((current) => current - 1);
+      } else {
+        setRefreshKey((current) => current + 1);
+      }
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || "Course could not be deleted.");
+    } finally {
+      setDeletingCourseId(null);
     }
   };
 
@@ -359,7 +382,24 @@ function AdminCourses() {
                     <td className="px-5 py-4">{course.category || "General"}</td>
                     <td className="px-5 py-4 tabular-nums">{course.price ? `$${course.price}` : "Free"}</td>
                     <td className="px-5 py-4"><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${course.isPublished ? "bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300" : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"}`}>{course.isPublished ? "Public" : course.status.replace("_", " ")}</span></td>
-                    <td className="px-5 py-4"><div className="flex gap-3"><button onClick={() => startEdit(course)} className="font-bold text-blue-700 hover:underline dark:text-blue-300">Edit</button><Link to={`/admin/courses/${course._id}/content`} className="font-bold text-green-700 hover:underline dark:text-green-300">Content</Link></div></td>
+                    <td className="px-5 py-4">
+                      <div className="flex flex-wrap gap-3">
+                        <button onClick={() => startEdit(course)} className="font-bold text-blue-700 hover:underline dark:text-blue-300">Edit</button>
+                        <Link to={`/admin/courses/${course._id}/content`} className="font-bold text-green-700 hover:underline dark:text-green-300">Content</Link>
+                        {user.role === "super_admin" && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCourse(course)}
+                            disabled={Boolean(deletingCourseId)}
+                            aria-label={`Delete ${course.title}`}
+                            className="inline-flex items-center gap-1 font-bold text-red-700 hover:underline disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-300"
+                          >
+                            <Trash2 aria-hidden="true" size={14} />
+                            {deletingCourseId === course._id ? "Deleting..." : "Delete"}
+                          </button>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>

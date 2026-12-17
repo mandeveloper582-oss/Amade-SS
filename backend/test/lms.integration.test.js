@@ -950,4 +950,42 @@ test('student enrollment persists and learning progress enforces secure sequenti
   await Lesson.collection.updateOne({ _id: optionalLesson._id }, { $unset: { isRequired: '' } });
   const legacyRequiredLessons = await getRequiredPublishedLessons(course._id);
   assert.ok(legacyRequiredLessons.some(({ _id }) => String(_id) === String(optionalLesson._id)));
+
+  const deletableCourse = await Course.create({
+    title: 'Safe Course Deletion Test',
+    slug: 'safe-course-deletion-test',
+    description: 'Verify course deletion permission and data preservation.',
+  });
+  const unauthorizedDelete = await request(
+    'DELETE',
+    `/courses/${deletableCourse._id}`,
+    undefined,
+    adminToken,
+  );
+  assert.equal(unauthorizedDelete.status, 403);
+
+  const superAdmin = await User.create({
+    name: 'LMS Test Super Admin',
+    email: 'lms-test-super-admin@example.test',
+    password: 'integration-test-password',
+    role: 'super_admin',
+  });
+  const superAdminToken = jwt.sign({ id: superAdmin._id }, process.env.JWT_SECRET);
+  const protectedCourseDelete = await request(
+    'DELETE',
+    `/courses/${course._id}`,
+    undefined,
+    superAdminToken,
+  );
+  assert.equal(protectedCourseDelete.status, 409);
+  assert.ok(await Course.exists({ _id: course._id }));
+
+  const deletedEmptyCourse = await request(
+    'DELETE',
+    `/courses/${deletableCourse._id}`,
+    undefined,
+    superAdminToken,
+  );
+  assert.equal(deletedEmptyCourse.status, 200);
+  assert.equal(await Course.exists({ _id: deletableCourse._id }), null);
 });
