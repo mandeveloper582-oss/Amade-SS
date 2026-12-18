@@ -69,8 +69,8 @@ async function connectDB() {
         dbName: 'amade-development-memory',
         storageEngine: 'wiredTiger',
         args: ['--wiredTigerCacheSizeGB=0.25'],
+        launchTimeout: 45000,
       },
-      launchTimeout: 45000,
     });
 
     const memoryUri = memoryMongoServer.getUri();

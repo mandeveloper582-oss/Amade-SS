@@ -40,8 +40,8 @@ before(async () => {
       dbName: 'amade-lms-integration-test',
       storageEngine: 'wiredTiger',
       args: ['--wiredTigerCacheSizeGB=0.25'],
+      launchTimeout: 45000,
     },
-    launchTimeout: 45000,
   });
   await mongoose.connect(mongo.getUri(), { serverSelectionTimeoutMS: 10000 });
 
