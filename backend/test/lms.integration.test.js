@@ -184,6 +184,75 @@ test('student enrollment persists and learning progress enforces secure sequenti
   assert.equal(draftCourseResponse.json.data.language, 'English');
   assert.equal(draftCourseResponse.json.data.instructorName, 'AMADE Instructor');
   assert.deepEqual(draftCourseResponse.json.data.whatStudentsWillLearn, ['Create and publish LMS courses']);
+  const createdModule = await request(
+    'POST',
+    `/modules/course/${draftCourseResponse.json.data._id}`,
+    { title: 'Getting started', description: 'First module', isPublished: false },
+    adminToken,
+  );
+  assert.equal(createdModule.status, 201);
+  const createdLesson = await request(
+    'POST',
+    `/courses/${draftCourseResponse.json.data._id}/lessons`,
+    {
+      title: 'Your first lesson',
+      module: createdModule.json.data._id,
+      description: 'Lesson summary',
+      englishContent: 'English instructional content',
+      oromoSummary: 'Cuunfaa Afaan Oromoo',
+      practicalExamples: 'Try the example',
+      codeExamples: 'console.log("hello");',
+      codeLanguage: 'javascript',
+      isPublished: false,
+    },
+    adminToken,
+  );
+  assert.equal(createdLesson.status, 201);
+  assert.equal(createdLesson.json.data.englishContent, 'English instructional content');
+  assert.equal(createdLesson.json.data.oromoSummary, 'Cuunfaa Afaan Oromoo');
+  assert.equal(createdLesson.json.data.practicalExamples, 'Try the example');
+  assert.equal(createdLesson.json.data.codeExamples, 'console.log("hello");');
+  const updatedModule = await request(
+    'PUT',
+    `/modules/${createdModule.json.data._id}`,
+    { title: 'Getting started updated', description: 'Updated module details' },
+    adminToken,
+  );
+  assert.equal(updatedModule.status, 200);
+  assert.equal(updatedModule.json.data.title, 'Getting started updated');
+  const updatedLesson = await request(
+    'PUT',
+    `/lessons/${createdLesson.json.data._id}`,
+    {
+      englishContent: 'Updated English lesson content',
+      oromoSummary: 'Cuunfaa Afaan Oromoo haaromfame',
+      practicalExamples: 'Updated practical example',
+    },
+    adminToken,
+  );
+  assert.equal(updatedLesson.status, 200);
+  assert.equal(updatedLesson.json.data.englishContent, 'Updated English lesson content');
+  assert.equal(updatedLesson.json.data.oromoSummary, 'Cuunfaa Afaan Oromoo haaromfame');
+  const updatedDraftCourse = await request(
+    'PUT',
+    `/courses/${draftCourseResponse.json.data._id}`,
+    {
+      title: 'Phase Four Draft Course',
+      subtitle: 'Updated course subtitle',
+      description: 'A course used to verify draft visibility.',
+      category: 'General',
+      duration: '3 weeks',
+      level: 'Intermediate',
+      language: 'Afaan Oromo and English',
+      instructorName: 'Updated AMADE Instructor',
+      whatStudentsWillLearn: ['Create and update LMS courses'],
+    },
+    adminToken,
+  );
+  assert.equal(updatedDraftCourse.status, 200);
+  assert.equal(updatedDraftCourse.json.data.subtitle, 'Updated course subtitle');
+  assert.equal(updatedDraftCourse.json.data.duration, '3 weeks');
+  assert.equal(updatedDraftCourse.json.data.instructorName, 'Updated AMADE Instructor');
   const hiddenDraftCourse = await request('GET', '/courses?search=Phase%20Four%20Draft', undefined, null);
   assert.equal(hiddenDraftCourse.status, 200);
   assert.equal(hiddenDraftCourse.json.data.pagination.total, 0);

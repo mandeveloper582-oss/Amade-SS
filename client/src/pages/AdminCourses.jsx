@@ -26,6 +26,27 @@ const emptyCourse = {
   isCurriculumPublic: false,
 };
 
+const createEmptyLesson = () => ({
+  title: "",
+  description: "",
+  englishContent: "",
+  oromoSummary: "",
+  practicalExamples: "",
+  codeExamples: "",
+  codeLanguage: "javascript",
+  estimatedMinutes: 15,
+  order: 1,
+  isPublished: false,
+  isRequired: true,
+});
+
+const createEmptyModule = () => ({
+  title: "",
+  description: "",
+  isPublished: false,
+  lessons: [createEmptyLesson()],
+});
+
 function AdminCourses() {
   const { user, isLoading: isAuthLoading, logout } = useAdminAuth();
   const [searchInput, setSearchInput] = useState("");
@@ -37,6 +58,9 @@ function AdminCourses() {
   const [error, setError] = useState("");
   const [form, setForm] = useState(null);
   const [editingCourse, setEditingCourse] = useState(null);
+  const [curriculum, setCurriculum] = useState([]);
+  const [savedCourseId, setSavedCourseId] = useState("");
+  const [isLoadingCurriculum, setIsLoadingCurriculum] = useState(false);
   const [showCoursePreview, setShowCoursePreview] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingThumbnail, setIsUploadingThumbnail] = useState(false);
@@ -90,14 +114,19 @@ function AdminCourses() {
 
   const startCreate = () => {
     setEditingCourse(null);
+    setSavedCourseId("");
+    setIsLoadingCurriculum(false);
+    setCurriculum([createEmptyModule()]);
     setForm(emptyCourse);
     setShowCoursePreview(false);
     setFormError("");
   };
 
-  const startEdit = (course) => {
+  const startEdit = async (course) => {
     setEditingCourse(course);
+    setSavedCourseId(course._id);
     setShowCoursePreview(false);
+    setIsLoadingCurriculum(true);
     setForm({
       title: course.title || "",
       subtitle: course.subtitle || "",
@@ -118,13 +147,76 @@ function AdminCourses() {
       isCurriculumPublic: Boolean(course.isCurriculumPublic),
     });
     setFormError("");
+    try {
+      const options = { authTokenKey: "amade_admin_token" };
+      const [moduleResponse, lessonResponse] = await Promise.all([
+        api.get(`/modules/course/${course._id}`, options),
+        api.get(`/courses/${course._id}/lessons`, options),
+      ]);
+      const lessons = lessonResponse.data.data || [];
+      const modules = moduleResponse.data.data || [];
+      const loadedCurriculum = modules.map((module) => ({
+        ...module,
+        lessons: lessons
+          .filter((lesson) => String(lesson.module?._id || lesson.module || "") === String(module._id))
+          .map((lesson) => ({
+            ...createEmptyLesson(),
+            ...lesson,
+            estimatedMinutes: lesson.estimatedMinutes || 15,
+          })),
+      }));
+      const ungroupedLessons = lessons
+        .filter((lesson) => !lesson.module)
+        .map((lesson) => ({
+          ...createEmptyLesson(),
+          ...lesson,
+          estimatedMinutes: lesson.estimatedMinutes || 15,
+        }));
+      if (ungroupedLessons.length) {
+        loadedCurriculum.push({
+          _id: "",
+          title: "Course lessons",
+          description: "Existing lessons not assigned to a module",
+          isPublished: false,
+          lessons: ungroupedLessons,
+          isLegacyGroup: true,
+        });
+      }
+      setCurriculum(loadedCurriculum.length ? loadedCurriculum : [createEmptyModule()]);
+    } catch (requestError) {
+      setCurriculum([]);
+      setFormError(requestError.response?.data?.message || "Course curriculum could not be loaded.");
+    } finally {
+      setIsLoadingCurriculum(false);
+    }
   };
 
   const closeForm = () => {
     setEditingCourse(null);
+    setSavedCourseId("");
+    setCurriculum([]);
     setForm(null);
     setShowCoursePreview(false);
     setFormError("");
+  };
+
+  const updateModuleDraft = (moduleIndex, field, value) => {
+    setCurriculum((current) => current.map((module, index) => (
+      index === moduleIndex ? { ...module, [field]: value } : module
+    )));
+  };
+
+  const updateLessonDraft = (moduleIndex, lessonIndex, field, value) => {
+    setCurriculum((current) => current.map((module, index) => (
+      index === moduleIndex
+        ? {
+          ...module,
+          lessons: module.lessons.map((lesson, itemIndex) => (
+            itemIndex === lessonIndex ? { ...lesson, [field]: value } : lesson
+          )),
+        }
+        : module
+    )));
   };
 
   const handleSubmit = async (event) => {
@@ -162,15 +254,97 @@ function AdminCourses() {
     }
 
     try {
-      if (editingCourse) {
-        await api.put(`/courses/${editingCourse._id}`, payload);
+      let courseId = savedCourseId;
+      if (courseId) {
+        await api.put(`/courses/${courseId}`, payload, { authTokenKey: "amade_admin_token" });
       } else {
-        await api.post("/courses", payload);
+        const response = await api.post("/courses", payload, { authTokenKey: "amade_admin_token" });
+        courseId = response.data.data._id;
+        setSavedCourseId(courseId);
+        setEditingCourse(response.data.data);
+      }
+
+      for (const [moduleIndex, module] of curriculum.entries()) {
+        if (module.isLegacyGroup) {
+          for (const [lessonIndex, lesson] of module.lessons.entries()) {
+            if (!lesson.title.trim()) continue;
+            const lessonPayload = {
+              ...lesson,
+              module: null,
+              order: Number(lesson.order) || lessonIndex + 1,
+              estimatedMinutes: Number(lesson.estimatedMinutes) || 15,
+            };
+            if (lesson._id) {
+              await api.put(`/lessons/${lesson._id}`, lessonPayload, { authTokenKey: "amade_admin_token" });
+            } else {
+              const lessonResponse = await api.post(`/courses/${courseId}/lessons`, lessonPayload, { authTokenKey: "amade_admin_token" });
+              const createdLesson = lessonResponse.data.data;
+              setCurriculum((current) => current.map((item, index) => (
+                index === moduleIndex
+                  ? {
+                    ...item,
+                    lessons: item.lessons.map((currentLesson, itemIndex) => (
+                      itemIndex === lessonIndex ? { ...currentLesson, ...createdLesson } : currentLesson
+                    )),
+                  }
+                  : item
+              )));
+            }
+          }
+          continue;
+        }
+        if (!module.title.trim()) {
+          if (module.lessons.some((lesson) => lesson.title.trim())) {
+            throw new Error(`Enter a title for module ${moduleIndex + 1}.`);
+          }
+          continue;
+        }
+
+        const modulePayload = {
+          title: module.title.trim(),
+          description: module.description || "",
+          isPublished: Boolean(module.isPublished),
+          order: module.order || moduleIndex + 1,
+        };
+        const moduleResponse = module._id
+          ? await api.put(`/modules/${module._id}`, modulePayload, { authTokenKey: "amade_admin_token" })
+          : await api.post(`/modules/course/${courseId}`, modulePayload, { authTokenKey: "amade_admin_token" });
+        const moduleId = moduleResponse.data.data._id;
+        if (!module._id) {
+          setCurriculum((current) => current.map((item, index) => (
+            index === moduleIndex ? { ...item, _id: moduleId } : item
+          )));
+        }
+        for (const [lessonIndex, lesson] of module.lessons.entries()) {
+          if (!lesson.title.trim()) continue;
+          const lessonPayload = {
+            ...lesson,
+            module: moduleId,
+            order: Number(lesson.order) || lessonIndex + 1,
+            estimatedMinutes: Number(lesson.estimatedMinutes) || 15,
+          };
+          if (lesson._id) {
+            await api.put(`/lessons/${lesson._id}`, lessonPayload, { authTokenKey: "amade_admin_token" });
+          } else {
+            const lessonResponse = await api.post(`/courses/${courseId}/lessons`, lessonPayload, { authTokenKey: "amade_admin_token" });
+            const createdLesson = lessonResponse.data.data;
+            setCurriculum((current) => current.map((item, index) => (
+              index === moduleIndex
+                ? {
+                  ...item,
+                  lessons: item.lessons.map((currentLesson, itemIndex) => (
+                    itemIndex === lessonIndex ? { ...currentLesson, ...createdLesson } : currentLesson
+                  )),
+                }
+                : item
+            )));
+          }
+        }
       }
       closeForm();
       setRefreshKey((current) => current + 1);
     } catch (requestError) {
-      setFormError(requestError.response?.data?.message || "Course could not be saved. Please check the fields and try again.");
+      setFormError(requestError.response?.data?.message || requestError.message || "Course could not be saved. Please check the fields and try again.");
     } finally {
       setIsSaving(false);
     }
@@ -360,6 +534,89 @@ function AdminCourses() {
               <label className="block text-sm font-semibold">Prerequisites (one per line)
                 <textarea rows="4" value={form.prerequisites} onChange={(event) => setForm({ ...form, prerequisites: event.target.value })} className="mt-2 w-full resize-y rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
               </label>
+              <section aria-label="Course modules and lessons" className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-950 sm:col-span-2 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-extrabold">Course modules and lessons</h3>
+                    <p className="mt-1 text-sm font-normal text-slate-500">Build the course curriculum here. Lesson text and examples are saved with the course.</p>
+                  </div>
+                  <button type="button" onClick={() => setCurriculum((current) => [...current, createEmptyModule()])} className="rounded-lg border border-green-600 px-3 py-2 text-sm font-bold text-green-800 dark:text-green-300">
+                    Add module
+                  </button>
+                </div>
+                {isLoadingCurriculum && <p role="status" className="text-sm text-slate-500">Loading existing modules and lessons...</p>}
+                {!isLoadingCurriculum && curriculum.map((module, moduleIndex) => (
+                  <article key={module._id || `new-module-${moduleIndex}`} className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <h4 className="font-bold">{module.isLegacyGroup ? module.title : `Module ${moduleIndex + 1}`}</h4>
+                      {!module._id && !module.isLegacyGroup && curriculum.length > 1 && (
+                        <button type="button" onClick={() => setCurriculum((current) => current.filter((_, index) => index !== moduleIndex))} className="text-sm font-semibold text-red-700 dark:text-red-300">Remove module</button>
+                      )}
+                    </div>
+                    {!module.isLegacyGroup && (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <label className="text-sm font-semibold">Module title
+                          <input required={module.lessons.some((lesson) => lesson.title.trim())} maxLength={160} value={module.title} onChange={(event) => updateModuleDraft(moduleIndex, "title", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
+                        </label>
+                        <label className="text-sm font-semibold">Module description
+                          <input maxLength={2000} value={module.description || ""} onChange={(event) => updateModuleDraft(moduleIndex, "description", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
+                        </label>
+                        <label className="flex items-center gap-2 text-sm font-semibold sm:col-span-2">
+                          <input type="checkbox" checked={Boolean(module.isPublished)} onChange={(event) => updateModuleDraft(moduleIndex, "isPublished", event.target.checked)} className="size-4 accent-green-600" />
+                          Publish module
+                        </label>
+                      </div>
+                    )}
+                    {module.lessons.map((lesson, lessonIndex) => (
+                      <div key={lesson._id || `new-lesson-${moduleIndex}-${lessonIndex}`} className="space-y-3 rounded-xl border border-slate-200 p-3 dark:border-slate-700 sm:p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h5 className="font-semibold">{lesson.title || `Lesson ${lessonIndex + 1}`}</h5>
+                          {!lesson._id && module.lessons.length > 1 && (
+                            <button type="button" onClick={() => setCurriculum((current) => current.map((item, index) => (
+                              index === moduleIndex ? { ...item, lessons: item.lessons.filter((_, itemIndex) => itemIndex !== lessonIndex) } : item
+                            )))} className="text-sm font-semibold text-red-700 dark:text-red-300">Remove lesson</button>
+                          )}
+                        </div>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="text-sm font-semibold">Lesson title
+                            <input maxLength={180} value={lesson.title} onChange={(event) => updateLessonDraft(moduleIndex, lessonIndex, "title", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
+                          </label>
+                          <label className="text-sm font-semibold">Estimated minutes
+                            <input type="number" min="1" max="1440" value={lesson.estimatedMinutes} onChange={(event) => updateLessonDraft(moduleIndex, lessonIndex, "estimatedMinutes", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
+                          </label>
+                          <label className="text-sm font-semibold sm:col-span-2">Lesson description
+                            <textarea rows="2" maxLength={2000} value={lesson.description || ""} onChange={(event) => updateLessonDraft(moduleIndex, lessonIndex, "description", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
+                          </label>
+                          <label className="text-sm font-semibold sm:col-span-2">English lesson content
+                            <textarea rows="5" value={lesson.englishContent || ""} onChange={(event) => updateLessonDraft(moduleIndex, lessonIndex, "englishContent", event.target.value)} placeholder="Write lesson explanations in Markdown..." className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
+                          </label>
+                          <label className="text-sm font-semibold sm:col-span-2">Afaan Oromoo summary
+                            <textarea rows="3" value={lesson.oromoSummary || ""} onChange={(event) => updateLessonDraft(moduleIndex, lessonIndex, "oromoSummary", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
+                          </label>
+                          <label className="text-sm font-semibold sm:col-span-2">Practical examples
+                            <textarea rows="3" value={lesson.practicalExamples || ""} onChange={(event) => updateLessonDraft(moduleIndex, lessonIndex, "practicalExamples", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
+                          </label>
+                          <label className="text-sm font-semibold">Code language
+                            <select value={lesson.codeLanguage || "javascript"} onChange={(event) => updateLessonDraft(moduleIndex, lessonIndex, "codeLanguage", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950">
+                              {["javascript", "typescript", "python", "html", "css", "json", "bash", "text"].map((language) => <option key={language} value={language}>{language}</option>)}
+                            </select>
+                          </label>
+                          <label className="flex items-center gap-2 text-sm font-semibold">
+                            <input type="checkbox" checked={Boolean(lesson.isPublished)} onChange={(event) => updateLessonDraft(moduleIndex, lessonIndex, "isPublished", event.target.checked)} className="size-4 accent-green-600" />
+                            Publish lesson
+                          </label>
+                          <label className="text-sm font-semibold sm:col-span-2">Code examples
+                            <textarea rows="4" value={lesson.codeExamples || ""} onChange={(event) => updateLessonDraft(moduleIndex, lessonIndex, "codeExamples", event.target.value)} className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-mono text-sm font-normal dark:border-slate-700 dark:bg-slate-950" />
+                          </label>
+                        </div>
+                      </div>
+                    ))}
+                    <button type="button" onClick={() => setCurriculum((current) => current.map((item, index) => (
+                      index === moduleIndex ? { ...item, lessons: [...item.lessons, createEmptyLesson()] } : item
+                    )))} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold dark:border-slate-700">Add lesson</button>
+                  </article>
+                ))}
+              </section>
               <label className="flex items-center gap-2 text-sm font-semibold sm:col-span-2">
                 <input type="checkbox" checked={form.isPublished} disabled={form.status !== "published"} onChange={(event) => setForm({ ...form, isPublished: event.target.checked })} className="size-4 accent-green-600" />
                 Publicly visible on the Academy
@@ -369,7 +626,7 @@ function AdminCourses() {
                 <span>Show the curriculum outline publicly<span className="mt-1 block font-normal text-slate-500">Only published module and lesson titles, descriptions, and study times are shown. Lesson materials remain private.</span></span>
               </label>
               <div className="flex flex-wrap gap-3 sm:col-span-2">
-                <button type="submit" disabled={isSaving || isUploadingThumbnail} className="rounded-xl bg-slate-950 px-5 py-2.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-60 dark:bg-green-500 dark:text-slate-950">{isSaving ? "Saving..." : editingCourse ? "Save changes" : "Create course"}</button>
+                <button type="submit" disabled={isSaving || isUploadingThumbnail || isLoadingCurriculum} className="rounded-xl bg-slate-950 px-5 py-2.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-60 dark:bg-green-500 dark:text-slate-950">{isSaving ? "Saving..." : editingCourse ? "Save changes" : "Create course"}</button>
                 <button type="button" onClick={closeForm} className="rounded-xl border border-slate-300 px-5 py-2.5 text-sm font-semibold dark:border-slate-700">Cancel</button>
               </div>
             </form>
