@@ -168,14 +168,22 @@ test('student enrollment persists and learning progress enforces secure sequenti
 
   const draftCourseResponse = await request('POST', '/courses', {
     title: 'Phase Four Draft Course',
+    subtitle: 'Complete LMS authoring flow',
     description: 'A course used to verify draft visibility.',
     category: 'General',
     duration: '2 weeks',
     level: 'Beginner',
+    language: 'English',
+    instructorName: 'AMADE Instructor',
     status: 'draft',
     isPublished: false,
+    whatStudentsWillLearn: ['Create and publish LMS courses'],
   }, adminToken);
   assert.equal(draftCourseResponse.status, 201);
+  assert.equal(draftCourseResponse.json.data.subtitle, 'Complete LMS authoring flow');
+  assert.equal(draftCourseResponse.json.data.language, 'English');
+  assert.equal(draftCourseResponse.json.data.instructorName, 'AMADE Instructor');
+  assert.deepEqual(draftCourseResponse.json.data.whatStudentsWillLearn, ['Create and publish LMS courses']);
   const hiddenDraftCourse = await request('GET', '/courses?search=Phase%20Four%20Draft', undefined, null);
   assert.equal(hiddenDraftCourse.status, 200);
   assert.equal(hiddenDraftCourse.json.data.pagination.total, 0);

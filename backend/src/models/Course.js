@@ -7,6 +7,12 @@ const courseSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    subtitle: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: 220,
+    },
     slug: {
       type: String,
       required: true,
@@ -38,12 +44,24 @@ const courseSchema = new mongoose.Schema(
       type: String,
       default: 'Beginner',
     },
+    language: {
+      type: String,
+      default: 'English',
+      trim: true,
+    },
+    instructorName: {
+      type: String,
+      default: '',
+      trim: true,
+      maxlength: 160,
+    },
     technologies: [{ type: String }],
     price: {
       type: Number,
       default: 0,
     },
     learningObjectives: [{ type: String }],
+    whatStudentsWillLearn: [{ type: String }],
     prerequisites: [{ type: String }],
     finalProject: {
       title: { type: String, trim: true, maxlength: 160, default: '' },

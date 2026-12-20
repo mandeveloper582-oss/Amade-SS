@@ -8,14 +8,18 @@ import api, { resolveMediaUrl } from "../services/api";
 
 const emptyCourse = {
   title: "",
+  subtitle: "",
   description: "",
   thumbnail: "",
   category: "General",
   status: "draft",
   duration: "4 weeks",
   level: "Beginner",
+  language: "English",
+  instructorName: "",
   technologies: "",
   learningObjectives: "",
+  whatStudentsWillLearn: "",
   prerequisites: "",
   price: "0",
   isPublished: false,
@@ -96,14 +100,18 @@ function AdminCourses() {
     setShowCoursePreview(false);
     setForm({
       title: course.title || "",
+      subtitle: course.subtitle || "",
       description: course.description || "",
       thumbnail: course.thumbnail || "",
       category: course.category || "General",
       status: course.status || "draft",
       duration: course.duration || "",
       level: course.level || "",
+      language: course.language || "English",
+      instructorName: course.instructorName || "",
       technologies: (course.technologies || []).join(", "),
       learningObjectives: (course.learningObjectives || []).join("\n"),
+      whatStudentsWillLearn: (course.whatStudentsWillLearn || []).join("\n"),
       prerequisites: (course.prerequisites || []).join("\n"),
       price: String(course.price ?? 0),
       isPublished: Boolean(course.isPublished),
@@ -129,6 +137,7 @@ function AdminCourses() {
       price: Number(form.price),
       technologies: form.technologies.split(",").map((technology) => technology.trim()).filter(Boolean),
       learningObjectives: form.learningObjectives.split("\n").map((objective) => objective.trim()).filter(Boolean),
+      whatStudentsWillLearn: form.whatStudentsWillLearn.split("\n").map((item) => item.trim()).filter(Boolean),
       prerequisites: form.prerequisites.split("\n").map((prerequisite) => prerequisite.trim()).filter(Boolean),
       isPublished: form.status === "published" && form.isPublished,
     };
@@ -271,8 +280,10 @@ function AdminCourses() {
                 <div className="p-5">
                   <p className="text-xs font-bold uppercase tracking-wider text-green-700 dark:text-green-400">{form.category || "Course category"}</p>
                   <h3 className="mt-2 text-2xl font-black">{form.title || "Course title preview"}</h3>
+                  {form.subtitle && <p className="mt-1 font-semibold text-slate-700 dark:text-slate-200">{form.subtitle}</p>}
                   <p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-slate-600 dark:text-slate-300">{form.description || "Course description preview."}</p>
-                  <p className="mt-3 text-sm text-slate-500">{form.level || "Level"} · {form.duration || "Duration"} · {form.price ? `$${form.price}` : "Free"}</p>
+                  <p className="mt-3 text-sm text-slate-500">{form.level || "Level"} · {form.language || "Language"} · {form.duration || "Duration"} · {form.price ? `$${form.price}` : "Free"}</p>
+                  {form.instructorName && <p className="mt-2 text-sm text-slate-500">Instructor: {form.instructorName}</p>}
                   {form.technologies.trim() && <p className="mt-2 text-sm text-slate-500">Technologies: {form.technologies}</p>}
                   {form.learningObjectives.split("\n").some((objective) => objective.trim()) && (
                     <div className="mt-4">
@@ -291,6 +302,9 @@ function AdminCourses() {
               <label className="block text-sm font-semibold sm:col-span-1">Title
                 <input required maxLength={160} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
               </label>
+              <label className="block text-sm font-semibold sm:col-span-1">Subtitle
+                <input maxLength={220} value={form.subtitle} onChange={(event) => setForm({ ...form, subtitle: event.target.value })} className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
+              </label>
               <label className="block text-sm font-semibold">Category
                 <input value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })} className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
               </label>
@@ -308,7 +322,17 @@ function AdminCourses() {
                 <input value={form.duration} onChange={(event) => setForm({ ...form, duration: event.target.value })} className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
               </label>
               <label className="block text-sm font-semibold">Level
-                <input value={form.level} onChange={(event) => setForm({ ...form, level: event.target.value })} className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
+                <select value={form.level} onChange={(event) => setForm({ ...form, level: event.target.value })} className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950">
+                  <option value="Beginner">Beginner</option>
+                  <option value="Intermediate">Intermediate</option>
+                  <option value="Advanced">Advanced</option>
+                </select>
+              </label>
+              <label className="block text-sm font-semibold">Language
+                <input maxLength={80} value={form.language} onChange={(event) => setForm({ ...form, language: event.target.value })} className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
+              </label>
+              <label className="block text-sm font-semibold">Instructor name
+                <input maxLength={160} value={form.instructorName} onChange={(event) => setForm({ ...form, instructorName: event.target.value })} className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
               </label>
               <label className="block text-sm font-semibold">Price
                 <input type="number" min="0" step="0.01" value={form.price} onChange={(event) => setForm({ ...form, price: event.target.value })} className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
@@ -329,6 +353,9 @@ function AdminCourses() {
               </label>
               <label className="block text-sm font-semibold">Learning objectives (one per line)
                 <textarea rows="4" value={form.learningObjectives} onChange={(event) => setForm({ ...form, learningObjectives: event.target.value })} className="mt-2 w-full resize-y rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
+              </label>
+              <label className="block text-sm font-semibold">What students will learn (one per line)
+                <textarea rows="4" value={form.whatStudentsWillLearn} onChange={(event) => setForm({ ...form, whatStudentsWillLearn: event.target.value })} className="mt-2 w-full resize-y rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />
               </label>
               <label className="block text-sm font-semibold">Prerequisites (one per line)
                 <textarea rows="4" value={form.prerequisites} onChange={(event) => setForm({ ...form, prerequisites: event.target.value })} className="mt-2 w-full resize-y rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950" />

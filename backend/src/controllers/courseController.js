@@ -225,8 +225,9 @@ const getCourseById = asyncHandler(async (req, res) => {
 
 const createCourse = asyncHandler(async (req, res) => {
   const {
-    title, description, thumbnail, category, status, duration,
-    level, technologies, price, isPublished, isCurriculumPublic, learningObjectives, prerequisites,
+    title, subtitle, description, thumbnail, category, status, duration,
+    level, language, instructorName, technologies, price, isPublished, isCurriculumPublic,
+    learningObjectives, whatStudentsWillLearn, prerequisites,
   } = req.body;
   const normalizedStatus = status || 'draft';
   if (normalizedStatus === 'published' && isPublished === true) {
@@ -238,15 +239,19 @@ const createCourse = asyncHandler(async (req, res) => {
 
   const course = await Course.create({
     title,
+    subtitle,
     description,
     thumbnail,
     category,
     status: normalizedStatus,
     duration,
     level,
+    language,
+    instructorName,
     technologies,
     price,
     learningObjectives,
+    whatStudentsWillLearn,
     prerequisites,
     isPublished: normalizedStatus === 'published' && isPublished === true,
     isCurriculumPublic: isCurriculumPublic === true,
@@ -284,9 +289,9 @@ const updateCourse = asyncHandler(async (req, res) => {
   }
 
   const editableFields = [
-    'title', 'description', 'thumbnail', 'category', 'status',
-    'duration', 'level', 'technologies', 'price',
-    'learningObjectives', 'prerequisites', 'isCurriculumPublic',
+    'title', 'subtitle', 'description', 'thumbnail', 'category', 'status',
+    'duration', 'level', 'language', 'instructorName', 'technologies', 'price',
+    'learningObjectives', 'whatStudentsWillLearn', 'prerequisites', 'isCurriculumPublic',
   ];
   editableFields.forEach((field) => {
     if (req.body[field] !== undefined) {
