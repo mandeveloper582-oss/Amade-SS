@@ -40,8 +40,8 @@ before(async () => {
       dbName: 'amade-lms-integration-test',
       storageEngine: 'wiredTiger',
       args: ['--wiredTigerCacheSizeGB=0.25'],
+      launchTimeout: 45000,
     },
-    launchTimeout: 45000,
   });
   await mongoose.connect(mongo.getUri(), { serverSelectionTimeoutMS: 10000 });
 
@@ -168,14 +168,91 @@ test('student enrollment persists and learning progress enforces secure sequenti
 
   const draftCourseResponse = await request('POST', '/courses', {
     title: 'Phase Four Draft Course',
+    subtitle: 'Complete LMS authoring flow',
     description: 'A course used to verify draft visibility.',
     category: 'General',
     duration: '2 weeks',
     level: 'Beginner',
+    language: 'English',
+    instructorName: 'AMADE Instructor',
     status: 'draft',
     isPublished: false,
+    whatStudentsWillLearn: ['Create and publish LMS courses'],
   }, adminToken);
   assert.equal(draftCourseResponse.status, 201);
+  assert.equal(draftCourseResponse.json.data.subtitle, 'Complete LMS authoring flow');
+  assert.equal(draftCourseResponse.json.data.language, 'English');
+  assert.equal(draftCourseResponse.json.data.instructorName, 'AMADE Instructor');
+  assert.deepEqual(draftCourseResponse.json.data.whatStudentsWillLearn, ['Create and publish LMS courses']);
+  const createdModule = await request(
+    'POST',
+    `/modules/course/${draftCourseResponse.json.data._id}`,
+    { title: 'Getting started', description: 'First module', isPublished: false },
+    adminToken,
+  );
+  assert.equal(createdModule.status, 201);
+  const createdLesson = await request(
+    'POST',
+    `/courses/${draftCourseResponse.json.data._id}/lessons`,
+    {
+      title: 'Your first lesson',
+      module: createdModule.json.data._id,
+      description: 'Lesson summary',
+      englishContent: 'English instructional content',
+      oromoSummary: 'Cuunfaa Afaan Oromoo',
+      practicalExamples: 'Try the example',
+      codeExamples: 'console.log("hello");',
+      codeLanguage: 'javascript',
+      isPublished: false,
+    },
+    adminToken,
+  );
+  assert.equal(createdLesson.status, 201);
+  assert.equal(createdLesson.json.data.englishContent, 'English instructional content');
+  assert.equal(createdLesson.json.data.oromoSummary, 'Cuunfaa Afaan Oromoo');
+  assert.equal(createdLesson.json.data.practicalExamples, 'Try the example');
+  assert.equal(createdLesson.json.data.codeExamples, 'console.log("hello");');
+  const updatedModule = await request(
+    'PUT',
+    `/modules/${createdModule.json.data._id}`,
+    { title: 'Getting started updated', description: 'Updated module details' },
+    adminToken,
+  );
+  assert.equal(updatedModule.status, 200);
+  assert.equal(updatedModule.json.data.title, 'Getting started updated');
+  const updatedLesson = await request(
+    'PUT',
+    `/lessons/${createdLesson.json.data._id}`,
+    {
+      englishContent: 'Updated English lesson content',
+      oromoSummary: 'Cuunfaa Afaan Oromoo haaromfame',
+      practicalExamples: 'Updated practical example',
+    },
+    adminToken,
+  );
+  assert.equal(updatedLesson.status, 200);
+  assert.equal(updatedLesson.json.data.englishContent, 'Updated English lesson content');
+  assert.equal(updatedLesson.json.data.oromoSummary, 'Cuunfaa Afaan Oromoo haaromfame');
+  const updatedDraftCourse = await request(
+    'PUT',
+    `/courses/${draftCourseResponse.json.data._id}`,
+    {
+      title: 'Phase Four Draft Course',
+      subtitle: 'Updated course subtitle',
+      description: 'A course used to verify draft visibility.',
+      category: 'General',
+      duration: '3 weeks',
+      level: 'Intermediate',
+      language: 'Afaan Oromo and English',
+      instructorName: 'Updated AMADE Instructor',
+      whatStudentsWillLearn: ['Create and update LMS courses'],
+    },
+    adminToken,
+  );
+  assert.equal(updatedDraftCourse.status, 200);
+  assert.equal(updatedDraftCourse.json.data.subtitle, 'Updated course subtitle');
+  assert.equal(updatedDraftCourse.json.data.duration, '3 weeks');
+  assert.equal(updatedDraftCourse.json.data.instructorName, 'Updated AMADE Instructor');
   const hiddenDraftCourse = await request('GET', '/courses?search=Phase%20Four%20Draft', undefined, null);
   assert.equal(hiddenDraftCourse.status, 200);
   assert.equal(hiddenDraftCourse.json.data.pagination.total, 0);
@@ -950,4 +1027,42 @@ test('student enrollment persists and learning progress enforces secure sequenti
   await Lesson.collection.updateOne({ _id: optionalLesson._id }, { $unset: { isRequired: '' } });
   const legacyRequiredLessons = await getRequiredPublishedLessons(course._id);
   assert.ok(legacyRequiredLessons.some(({ _id }) => String(_id) === String(optionalLesson._id)));
+
+  const deletableCourse = await Course.create({
+    title: 'Safe Course Deletion Test',
+    slug: 'safe-course-deletion-test',
+    description: 'Verify course deletion permission and data preservation.',
+  });
+  const unauthorizedDelete = await request(
+    'DELETE',
+    `/courses/${deletableCourse._id}`,
+    undefined,
+    adminToken,
+  );
+  assert.equal(unauthorizedDelete.status, 403);
+
+  const superAdmin = await User.create({
+    name: 'LMS Test Super Admin',
+    email: 'lms-test-super-admin@example.test',
+    password: 'integration-test-password',
+    role: 'super_admin',
+  });
+  const superAdminToken = jwt.sign({ id: superAdmin._id }, process.env.JWT_SECRET);
+  const protectedCourseDelete = await request(
+    'DELETE',
+    `/courses/${course._id}`,
+    undefined,
+    superAdminToken,
+  );
+  assert.equal(protectedCourseDelete.status, 409);
+  assert.ok(await Course.exists({ _id: course._id }));
+
+  const deletedEmptyCourse = await request(
+    'DELETE',
+    `/courses/${deletableCourse._id}`,
+    undefined,
+    superAdminToken,
+  );
+  assert.equal(deletedEmptyCourse.status, 200);
+  assert.equal(await Course.exists({ _id: deletableCourse._id }), null);
 });
