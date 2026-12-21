@@ -4,11 +4,13 @@ import { ArrowLeft, GraduationCap, UserRoundPlus } from "lucide-react";
 import ThemeSelector from "../components/ThemeSelector";
 import { useStudentAuth } from "../context/studentAuthContextValue";
 import { getApiErrorMessage } from "../services/api";
+import { getPendingEnrollment } from "../utils/courseEnrollmentIntent";
 
 function StudentRegister() {
   const { user, register, isLoading } = useStudentAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const pendingCourseId = location.state?.enrollCourse || getPendingEnrollment();
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -24,8 +26,8 @@ function StudentRegister() {
     return <div className="grid min-h-screen place-items-center text-slate-600">Restoring secure session...</div>;
   }
   if (user) {
-    const redirectTo = location.state?.enrollCourse
-      ? `/academy/${location.state.enrollCourse}?enroll=1`
+    const redirectTo = pendingCourseId
+      ? `/academy/${pendingCourseId}?enroll=1`
       : location.state?.redirectTo || "/student/dashboard";
     return <Navigate to={redirectTo} replace />;
   }
