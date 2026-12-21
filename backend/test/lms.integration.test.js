@@ -256,6 +256,38 @@ test('student enrollment persists and learning progress enforces secure sequenti
   const hiddenDraftCourse = await request('GET', '/courses?search=Phase%20Four%20Draft', undefined, null);
   assert.equal(hiddenDraftCourse.status, 200);
   assert.equal(hiddenDraftCourse.json.data.pagination.total, 0);
+  const hiddenDraftDetails = await request(
+    'GET',
+    `/courses/${draftCourseResponse.json.data._id}`,
+    undefined,
+    null,
+  );
+  assert.equal(hiddenDraftDetails.status, 403);
+  const anonymousEnrollmentStatus = await request(
+    'GET',
+    `/courses/${draftCourseResponse.json.data._id}/enrollment-status`,
+    undefined,
+    null,
+  );
+  assert.equal(anonymousEnrollmentStatus.status, 401);
+  const adminEnrollmentStatus = await request(
+    'GET',
+    `/courses/${draftCourseResponse.json.data._id}/enrollment-status`,
+    undefined,
+    adminToken,
+  );
+  assert.equal(adminEnrollmentStatus.status, 403);
+  const studentEnrollmentStatus = await request(
+    'GET',
+    `/courses/${course._id}/enrollment-status`,
+  );
+  assert.equal(studentEnrollmentStatus.status, 200);
+  assert.equal(String(studentEnrollmentStatus.json.data.enrollment._id), String(enrollment._id));
+  const hiddenDraftEnrollmentStatus = await request(
+    'GET',
+    `/courses/${draftCourseResponse.json.data._id}/enrollment-status`,
+  );
+  assert.equal(hiddenDraftEnrollmentStatus.status, 403);
 
   const invalidDraftPublish = await request('PUT', `/courses/${draftCourseResponse.json.data._id}`, {
     title: 'Phase Four Draft Course',
@@ -327,6 +359,38 @@ test('student enrollment persists and learning progress enforces secure sequenti
   const literalSearch = await request('GET', '/courses?search=.*', undefined, null);
   assert.equal(literalSearch.status, 200);
   assert.equal(literalSearch.json.data.pagination.total, 0);
+
+  const comingSoonCourse = await Course.create({
+    title: 'Coming Soon Visibility Test',
+    slug: 'coming-soon-visibility-test',
+    description: 'A course announced before enrollment opens.',
+    status: 'coming_soon',
+    isPublished: false,
+  });
+  const comingSoonCatalog = await request(
+    'GET',
+    '/courses?search=Coming%20Soon%20Visibility',
+    undefined,
+    null,
+  );
+  assert.equal(comingSoonCatalog.status, 200);
+  assert.equal(comingSoonCatalog.json.data.pagination.total, 1);
+  assert.equal(
+    comingSoonCatalog.json.data.data[0]._id,
+    String(comingSoonCourse._id),
+  );
+  const comingSoonDetails = await request(
+    'GET',
+    `/courses/${comingSoonCourse._id}`,
+    undefined,
+    null,
+  );
+  assert.equal(comingSoonDetails.status, 200);
+  const unpublishedEnrollmentStatus = await request(
+    'GET',
+    `/courses/${comingSoonCourse._id}/enrollment-status`,
+  );
+  assert.equal(unpublishedEnrollmentStatus.status, 403);
 
   const invalidCatalogPage = await request('GET', '/courses?page=0&limit=1', undefined, null);
   assert.equal(invalidCatalogPage.status, 400);

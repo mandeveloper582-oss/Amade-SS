@@ -23,7 +23,7 @@ router.put('/admin/:id/final-project', protect, authorize('admin', 'super_admin'
 router.get('/', getCourses);
 router.get('/:courseId/lessons', protect, authorize('student', 'admin', 'super_admin', 'instructor'), getCourseLessons);
 router.get('/lessons', protect, authorize('student', 'admin', 'super_admin', 'instructor'), getCourseLessons);
-router.get('/:courseId/enrollment-status', protect, getCourseEnrollmentStatus);
+router.get('/:courseId/enrollment-status', protect, authorize('student'), getCourseEnrollmentStatus);
 router.get('/:id', getCourseById);
 router.post('/', protect, authorize('admin', 'super_admin'), courseValidator, validateRequest, createCourse);
 router.post('/:courseId/lessons', protect, authorize('admin', 'super_admin', 'instructor'), createLesson);

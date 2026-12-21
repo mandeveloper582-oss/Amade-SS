@@ -138,10 +138,30 @@ const getCourses = asyncHandler(async (req, res) => {
   if (status) query.status = status;
 
   const skip = (rawPage - 1) * rawLimit;
-  const activeQuery = req.user ? query : { ...query, status: 'published', isPublished: true };
+  const activeQuery = { ...query };
+  const publicFilters = [];
+  if (activeQuery.$or) {
+    publicFilters.push({ $or: activeQuery.$or });
+    delete activeQuery.$or;
+  }
+  if (status === 'published') {
+    publicFilters.push({ status: 'published', isPublished: true });
+  } else if (status === 'coming_soon') {
+    publicFilters.push({ status: 'coming_soon' });
+  } else if (!status) {
+    publicFilters.push({
+      $or: [
+        { status: 'published', isPublished: true },
+        { status: 'coming_soon' },
+      ],
+    });
+  } else {
+    publicFilters.push({ _id: { $exists: false } });
+  }
+  activeQuery.$and = [...(activeQuery.$and || []), ...publicFilters];
 
   const coursesQuery = Course.find(activeQuery);
-  if (!req.user) coursesQuery.select('-finalProject');
+  coursesQuery.select('-finalProject');
 
   const [data, total] = await Promise.all([
     coursesQuery
@@ -174,8 +194,15 @@ const getCourseById = asyncHandler(async (req, res) => {
     return sendError(res, 'Course not found.', 404);
   }
 
-  if (!req.user && (course.status !== 'published' || !course.isPublished)) {
+  const canManageUnpublishedCourse = ['admin', 'super_admin', 'instructor'].includes(req.user?.role);
+  const isPubliclyAvailable = course.status === 'published' && course.isPublished;
+  const isComingSoon = course.status === 'coming_soon';
+  if (!canManageUnpublishedCourse && !isPubliclyAvailable && !isComingSoon) {
     return sendError(res, 'Course is not available for public access.', 403);
+  }
+
+  if (isComingSoon && !canManageUnpublishedCourse) {
+    return sendSuccess(res, 'Course fetched successfully.', course);
   }
 
   if (!req.user && course.isCurriculumPublic) {
@@ -412,6 +439,9 @@ const getCourseEnrollmentStatus = asyncHandler(async (req, res) => {
   const course = await Course.findById(req.params.courseId);
   if (!course) {
     return sendError(res, 'Course not found.', 404);
+  }
+  if (course.status !== 'published' || !course.isPublished) {
+    return sendError(res, 'This course is not available for student access.', 403);
   }
 
   const enrollment = await Enrollment.findOne({ student: req.user._id, course: req.params.courseId });

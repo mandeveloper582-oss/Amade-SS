@@ -1,23 +1,71 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { BookOpen, BriefcaseBusiness, CheckCircle2, ChevronLeft, ChevronRight, Code2 } from "lucide-react";
+import { Link } from "react-router-dom";
 import Button from "../Button";
 import SectionTitle from "../SectionTitle";
 import { courses } from "../../data/courses";
 import api, { resolveMediaUrl } from "../../services/api";
+import { useStudentAuth } from "../../context/studentAuthContextValue";
+import { rememberPendingEnrollment } from "../../utils/courseEnrollmentIntent";
 
 const courseIcons = [Code2, BookOpen, BriefcaseBusiness];
 const catalogPageSize = 9;
 const catalogRequestLimit = 100;
 
 function AcademySection() {
+  const { user, isLoading: isAuthLoading } = useStudentAuth();
   const [databaseCourses, setDatabaseCourses] = useState([]);
+  const [enrollmentState, setEnrollmentState] = useState(null);
   const [catalogError, setCatalogError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
   const [level, setLevel] = useState("");
   const [page, setPage] = useState(1);
+  const enrollmentUserId = user?._id ? String(user._id) : "";
+  const hasEnrollmentState = Boolean(enrollmentUserId && enrollmentState?.userId === enrollmentUserId);
+  const enrollments = useMemo(
+    () => (hasEnrollmentState ? enrollmentState.enrollments : []),
+    [enrollmentState, hasEnrollmentState],
+  );
+  const isLoadingEnrollments = Boolean(!isAuthLoading && user && !hasEnrollmentState);
+  const enrollmentError = hasEnrollmentState ? enrollmentState.error : "";
+
+  useEffect(() => {
+    if (isAuthLoading) return undefined;
+    if (!user?._id) return undefined;
+
+    let active = true;
+    const controller = new AbortController();
+    api.get("/enrollments/my-courses", {
+      authTokenKey: "amade_student_token",
+      signal: controller.signal,
+    })
+      .then(({ data }) => {
+        if (active) {
+          setEnrollmentState({
+            userId: String(user._id),
+            enrollments: data.data || [],
+            error: "",
+          });
+        }
+      })
+      .catch((requestError) => {
+        if (active && requestError.name !== "CanceledError") {
+          setEnrollmentState({
+            userId: String(user._id),
+            enrollments: [],
+            error: requestError.response?.data?.message || "Your enrollment status could not be checked.",
+          });
+        }
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [isAuthLoading, user]);
 
   useEffect(() => {
     let active = true;
@@ -97,6 +145,9 @@ function AcademySection() {
   }, [allCourses, category, level, search]);
   const pageCount = Math.max(1, Math.ceil(filteredCourses.length / catalogPageSize));
   const pageCourses = filteredCourses.slice((page - 1) * catalogPageSize, page * catalogPageSize);
+  const enrollmentByCourseId = useMemo(() => new Map(
+    enrollments.map((enrollment) => [String(enrollment.course?._id || enrollment.course || ""), enrollment]),
+  ), [enrollments]);
 
   const updateFilter = (setter, value) => {
     setter(value);
@@ -113,6 +164,7 @@ function AcademySection() {
         />
 
         {catalogError && <p role="status" className="mt-8 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-200">{catalogError}</p>}
+        {enrollmentError && user && <p role="alert" className="mt-4 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-200">{enrollmentError} Select a course to check your access.</p>}
 
         <div className="mt-10 grid gap-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(12rem,0.5fr)_minmax(12rem,0.5fr)]">
           <label className="text-sm font-semibold text-slate-300">
@@ -147,9 +199,27 @@ function AcademySection() {
         <div className="mt-8 grid gap-6 md:grid-cols-2 xl:grid-cols-3">
           {pageCourses.map((course, index) => {
             const Icon = courseIcons[index % courseIcons.length];
-            const isPublished = course.status === "published" && course.isPublished !== false;
+            const isPublished = course.status === "published"
+              && (course.isDatabaseCourse ? course.isPublished === true : course.isPublished !== false);
             const isInformationOnly = !course.isDatabaseCourse && isPublished;
             const courseId = course._id || course.id;
+            const enrollment = course.isDatabaseCourse
+              ? enrollmentByCourseId.get(String(courseId))
+              : null;
+            const isEnrolled = ["active", "completed"].includes(enrollment?.status);
+            const isComingSoon = course.status === "coming_soon";
+            const isCheckingEnrollment = isAuthLoading || Boolean(user && isLoadingEnrollments);
+            const courseHref = `/academy/${courseId}`;
+            const savedLessonId = enrollment?.currentLesson?._id || enrollment?.currentLesson;
+            const actionHref = !course.isDatabaseCourse
+              ? courseHref
+              : isEnrolled && savedLessonId
+                ? `${courseHref}?lesson=${savedLessonId}#lesson-${savedLessonId}`
+                : isEnrolled
+                  ? courseHref
+                  : user
+                    ? `${courseHref}?enroll=1`
+                    : "/student/login";
 
             return (
               <motion.article
@@ -161,23 +231,31 @@ function AcademySection() {
                 whileHover={{ y: -6 }}
                 className="rounded-3xl border border-white/10 bg-white/[0.05] p-7 backdrop-blur transition-all duration-300"
               >
-                {course.thumbnail && <img src={resolveMediaUrl(course.thumbnail)} alt="" className="mb-6 h-40 w-full rounded-2xl object-cover" />}
-                <div className="flex items-center justify-between">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-green-500 text-slate-950">
-                    <Icon size={23} />
+                <Link
+                  to={courseHref}
+                  aria-label={`View ${course.title} details`}
+                  className="block rounded-2xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-green-400"
+                >
+                  {course.thumbnail && <img src={resolveMediaUrl(course.thumbnail)} alt="" className="mb-6 h-40 w-full rounded-2xl object-cover" />}
+                  <div className="flex items-center justify-between">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-green-500 text-slate-950">
+                      <Icon size={23} />
+                    </div>
+                    <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${isPublished && !isInformationOnly ? "bg-green-500 text-slate-950" : "bg-amber-400/10 text-amber-300"}`}>
+                      {isComingSoon
+                        ? "Coming Soon"
+                        : isPublished
+                          ? (isInformationOnly ? "Information only" : "Published")
+                          : "Unavailable"}
+                    </span>
                   </div>
-                  <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${isPublished && !isInformationOnly ? "bg-green-500 text-slate-950" : "bg-amber-400/10 text-amber-300"}`}>
-                    {isPublished ? (isInformationOnly ? "Information only" : "Published") : "Coming Soon"}
-                  </span>
-                </div>
-
-                <h3 className="mt-7 text-xl font-bold text-white">{course.title}</h3>
-                <p className="mt-3 leading-7 text-slate-400">{course.description}</p>
-
-                <div className="mt-6 flex items-center gap-2 text-sm text-slate-300">
-                  <CheckCircle2 size={16} className="text-green-400" />
-                  {course.category}
-                </div>
+                  <h3 className="mt-7 text-xl font-bold text-white">{course.title}</h3>
+                  <p className="mt-3 leading-7 text-slate-400">{course.description}</p>
+                  <div className="mt-6 flex items-center gap-2 text-sm text-slate-300">
+                    <CheckCircle2 size={16} className="text-green-400" />
+                    {course.category}
+                  </div>
+                </Link>
 
                 <div className="mt-6 flex items-center justify-between">
                   <div className="text-xs uppercase tracking-[0.14em] text-slate-400">
@@ -185,12 +263,33 @@ function AcademySection() {
                     {course.price > 0 && <span className="mt-1 block normal-case">${course.price}</span>}
                     {course.instructor?.name && <span className="mt-1 block normal-case">Instructor: {course.instructor.name}</span>}
                   </div>
-                  {isPublished ? (
-                    <Button to={`/academy/${courseId}`} variant="primary" icon={false} className="px-4 py-2.5 text-xs">
-                      {isInformationOnly ? "View Details" : "View Course"}
+                  {isComingSoon ? (
+                    <span aria-disabled="true" className="text-xs font-bold uppercase tracking-[0.14em] text-amber-300">Coming Soon</span>
+                  ) : isPublished && course.isDatabaseCourse && isCheckingEnrollment ? (
+                    <span role="status" className="text-xs font-bold text-slate-300">Checking enrollment...</span>
+                  ) : isPublished ? (
+                    <Button
+                      to={actionHref}
+                      state={!user && course.isDatabaseCourse
+                        ? { redirectTo: courseHref, enrollCourse: courseId }
+                        : undefined}
+                      onClick={!user && course.isDatabaseCourse
+                        ? () => rememberPendingEnrollment(courseId)
+                        : undefined}
+                      variant="primary"
+                      icon={false}
+                      className="px-4 py-2.5 text-xs"
+                    >
+                      {isInformationOnly
+                        ? "View Details"
+                        : enrollmentError && user
+                          ? "View Course"
+                          : isEnrolled
+                            ? (enrollment.status === "completed" ? "Review Course" : "Continue Learning")
+                            : "Enroll Now"}
                     </Button>
                   ) : (
-                    <span className="text-xs font-bold uppercase tracking-[0.14em] text-amber-300">Coming Soon</span>
+                    <span className="text-xs font-bold uppercase tracking-[0.14em] text-slate-400">Unavailable</span>
                   )}
                 </div>
               </motion.article>

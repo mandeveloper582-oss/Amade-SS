@@ -4,11 +4,13 @@ import { ArrowLeft, GraduationCap, LockKeyhole } from "lucide-react";
 import ThemeSelector from "../components/ThemeSelector";
 import { useStudentAuth } from "../context/studentAuthContextValue";
 import { getApiErrorMessage } from "../services/api";
+import { getPendingEnrollment } from "../utils/courseEnrollmentIntent";
 
 function StudentLogin() {
   const { user, login, isLoading } = useStudentAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const pendingCourseId = location.state?.enrollCourse || getPendingEnrollment();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -19,8 +21,8 @@ function StudentLogin() {
   }
 
   if (user) {
-    const alreadyLoggedInRedirect = location.state?.enrollCourse
-      ? `/academy/${location.state.enrollCourse}?enroll=1`
+    const alreadyLoggedInRedirect = pendingCourseId
+      ? `/academy/${pendingCourseId}?enroll=1`
       : location.state?.redirectTo || "/student/dashboard";
     return <Navigate to={alreadyLoggedInRedirect} replace />;
   }
@@ -32,8 +34,8 @@ function StudentLogin() {
 
     try {
       await login({ email, password });
-      const redirectTo = location.state?.enrollCourse
-        ? `/academy/${location.state.enrollCourse}?enroll=1`
+      const redirectTo = pendingCourseId
+        ? `/academy/${pendingCourseId}?enroll=1`
         : location.state?.redirectTo || "/student/dashboard";
       navigate(redirectTo, { replace: true });
     } catch (requestError) {

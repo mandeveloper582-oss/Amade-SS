@@ -7,6 +7,7 @@ import { courses as publicCourses } from "../data/courses";
 import { useStudentAuth } from "../context/studentAuthContextValue";
 import LessonMarkdown, { LessonCodeBlock } from "../components/LessonMarkdown";
 import api, { resolveMediaUrl } from "../services/api";
+import { clearPendingEnrollment, rememberPendingEnrollment } from "../utils/courseEnrollmentIntent";
 
 const EMPTY_LESSONS = [];
 
@@ -15,7 +16,7 @@ function CourseDetails() {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { user } = useStudentAuth();
+  const { user, isLoading: isAuthLoading } = useStudentAuth();
   const staticCourse = useMemo(
     () => publicCourses.find((item) => String(item.id) === String(id)),
     [id],
@@ -177,8 +178,20 @@ function CourseDetails() {
     };
   }, [course?._id, isDatabaseCourse, learningRevision, user?._id]);
 
+  useEffect(() => {
+    if (isAuthLoading || user || !isDatabaseCourse || !course?._id || searchParams.get("enroll") !== "1") {
+      return;
+    }
+    rememberPendingEnrollment(course._id);
+    navigate("/student/login", {
+      replace: true,
+      state: { redirectTo: location.pathname, enrollCourse: course._id },
+    });
+  }, [course?._id, isAuthLoading, isDatabaseCourse, location.pathname, navigate, searchParams, user]);
+
   const enroll = useCallback(async () => {
     if (!course?._id || !isDatabaseCourse) return;
+    rememberPendingEnrollment(course._id);
     setEnrollmentResult({
       courseId: course._id,
       isEnrolling: true,
@@ -194,6 +207,7 @@ function CourseDetails() {
         message: "You are enrolled. Your course is now available in My Courses.",
         error: "",
       });
+      clearPendingEnrollment(course._id);
       setLearningRevision((revision) => revision + 1);
     } catch (requestError) {
       if (requestError.response?.status === 409) {
@@ -203,6 +217,7 @@ function CourseDetails() {
           message: "You are already enrolled in this course.",
           error: "",
         });
+        clearPendingEnrollment(course._id);
       } else {
         setEnrollmentResult({
           courseId: course._id,
@@ -210,6 +225,7 @@ function CourseDetails() {
           message: "",
           error: requestError.response?.data?.message || "Enrollment could not be completed. Please try again.",
         });
+        if (requestError.response?.status !== 401) clearPendingEnrollment(course._id);
       }
     } finally {
       setEnrollmentResult((current) => current?.courseId === course._id
@@ -237,7 +253,18 @@ function CourseDetails() {
   }, [user, course, id, isDatabaseCourse, searchParams, enroll]);
 
   const handleEnrollClick = () => {
+    if (currentLearning?.enrollment) {
+      const lessonId = String(
+        currentLearning.enrollment.currentLesson?._id
+          || currentLearning.enrollment.currentLesson
+          || activeLesson?._id
+          || "",
+      );
+      navigate(`/academy/${course._id}${lessonId ? `?lesson=${lessonId}#lesson-${lessonId}` : ""}`);
+      return;
+    }
     if (!user) {
+      rememberPendingEnrollment(course._id);
       navigate("/student/login", {
         state: { redirectTo: location.pathname, enrollCourse: course._id },
       });
@@ -319,6 +346,7 @@ function CourseDetails() {
   const isPublished = course.status === "published" && course.isPublished !== false;
   const isEnrollmentOpen = isDatabaseCourse && isPublished;
   const isInformationOnly = !isDatabaseCourse && isPublished;
+  const isEnrolled = Boolean(currentLearning?.enrollment);
 
   return (
     <section className="py-16 sm:py-24">
@@ -413,8 +441,14 @@ function CourseDetails() {
               </p>
             )}
             {isEnrollmentOpen && (
-              <button onClick={handleEnrollClick} disabled={currentEnrollmentResult.isEnrolling} className="mt-8 rounded-xl bg-green-500 px-6 py-3 font-bold text-slate-950 transition hover:bg-green-400 disabled:cursor-not-allowed disabled:opacity-60">
-                {currentEnrollmentResult.isEnrolling ? "Enrolling..." : user ? "Enroll Now" : "Sign in to Enroll"}
+              <button onClick={handleEnrollClick} disabled={currentEnrollmentResult.isEnrolling || (user && isLearningLoading)} className="mt-8 rounded-xl bg-green-500 px-6 py-3 font-bold text-slate-950 transition hover:bg-green-400 disabled:cursor-not-allowed disabled:opacity-60">
+                {currentEnrollmentResult.isEnrolling
+                  ? "Enrolling..."
+                  : user && isLearningLoading
+                    ? "Checking enrollment..."
+                    : isEnrolled
+                      ? "Continue Learning"
+                      : "Enroll Now"}
               </button>
             )}
             {isInformationOnly && (
